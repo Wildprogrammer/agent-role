@@ -241,6 +241,43 @@ def snapshots() -> tuple[SkillSnapshot, ...]:
     )
 
 
+def cron_options() -> dict[str, object]:
+    return {
+        "cron_jobs": [
+            {
+                "id": "daily-sync",
+                "schedule": "0 4 * * *",
+                "prompt": "同步知识库",
+                "timezone": "Asia/Shanghai",
+                "catch_up": False,
+            }
+        ]
+    }
+
+
+def test_cron_option_is_discovered_and_planned_with_official_cli(tmp_path: Path) -> None:
+    requested = request(tmp_path, host_options=cron_options())
+    adapter = HermesAdapter(
+        FakeRunner(discovery_responses()),
+        profiles_root=(tmp_path / "profiles").resolve(),
+        staging_root=(tmp_path / "staging").resolve(),
+    )
+
+    facts = adapter.discover(requested)
+    intents = adapter.plan_writes(
+        requested,
+        snapshots(),
+        render_persona(requested, snapshots()),
+        facts,
+    )
+
+    cron = [item for item in intents if item.parameters.get("kind") == "cron-upsert"]
+    assert len(cron) == 1
+    argv = cron[0].parameters["argv"]
+    assert argv[:5] == ("hermes", "--profile", "fixture-agent", "cron", "create")
+    assert "agent-workflow-hub-hermes-fixture-daily-sync" in argv
+
+
 def discovery_responses(
     *, version: str = VERIFIED_HERMES_VERSION, profiles: str = ""
 ) -> dict[tuple[str, ...], CommandResult]:
@@ -755,7 +792,7 @@ def test_api_server_collaboration_rejects_pre_021_host(tmp_path: Path) -> None:
             api_discovery_responses(
                 requested,
                 target,
-                version=VERIFIED_HERMES_VERSION,
+                version="0.20.6",
             )
         ),
         profiles_root=profiles_root,

@@ -1,6 +1,6 @@
 # Hermes Profile 适配范围
 
-核心部署的当前已验证 Hermes Agent 基线为 `0.20.6`；`0.19.0` 继续由既有核心部署回归覆盖，但不提供完整启用。更高版本只有在只读 feature probe 证明所需命令可用，并且当前 Profile 配置能够生成无歧义的 multiplex 路由投影时才能条件式继续，否则输出指导态。
+核心部署的当前已验证 Hermes Agent 基线为 `0.22.5`；`0.19.0` 继续由既有核心部署回归覆盖，但不提供完整启用。完整启用的最低兼容版本仍为 `0.20.6`；其它版本只有在只读 feature probe 证明所需命令可用，并且当前 Profile 配置能够生成无歧义的 multiplex 路由投影时才能条件式继续，否则输出指导态。
 
 ## 核心部署
 
@@ -55,11 +55,11 @@ terminal:
 
 preview 将活动 Profile 解析为精确名称。活动源 Profile 与目标 Profile 相同时只返回指导，不生成迁移写计划。
 
-模型只迁移 `model.default`、`provider`、`base_url`、`api_key` 和 `api_mode` 等受管理字段；目标未知字段保持原值。完整 `.env` 由宿主本地按摘要复制。秘密值不得进入 WriteIntent、预览、manifest、日志、命令参数、Git 或 Hub staging。
+模型只迁移 `model.default`、`provider`、`base_url`、`api_key` 和 `api_mode` 等受管理字段；目标未知字段保持原值。宿主在本地过滤源 `.env` 中的平台和 Gateway 入口变量，再按过滤后的摘要写入目标。目标 Profile 的模型环境仍由已确认的源配置提供。秘密值不得进入 WriteIntent、预览、manifest、日志、命令参数、Git 或 Hub staging。
 
 完整启用保留活动 Profile 的单一 Gateway，并设置 `gateway.multiplex_profiles: true`。每个用户选中平台增加确定性的 `gateway.profile_routes` 平台级路由，目标为专用 Agent Profile；不执行 `hermes profile use`，也不启动第二 Gateway。
 
-只使用 Desktop Bot Mode 时允许 `platforms: []`：仍完成模型字段、完整 `.env`、目标平台禁用、目标 `profile.yaml` Bot roster 注册和 `multiplex_profiles` 准备，但不新增外部平台路由。Profile 间通信直接使用 `message_agent`，不要求额外通信 MCP。
+只使用 Desktop Bot Mode 时允许 `platforms: []`：仍完成模型字段、过滤后的 `.env`、目标平台禁用、目标 `profile.yaml` Bot roster 注册和 `multiplex_profiles` 准备，但不新增外部平台路由。Profile 间通信直接使用 `message_agent`，不要求额外通信 MCP。
 
 目标 Profile 只提供 Agent 运行时。对从源配置、源 `.env` 和用户选择中发现的所有平台，目标配置必须写成：
 
@@ -78,3 +78,24 @@ platforms:
 核心部署先完成，完整启用随后执行独立事务。秘密备份只保存在目标 Profile 的 `.agent-workflow-hub-transaction/<plan-sha256>/`，验证通过后清理；启用失败只恢复目标模型/平台配置、目标 `.env` 和活动 Gateway 路由，不删除核心 Profile、Skills 或 Persona。
 
 Gateway 或文件写入结果未知时保留证据并进入 `outcome_unknown`，先回读对账，不盲目重放。就绪验证检查模型摘要、`.env` 摘要、目标平台禁用、路由、Gateway 状态、工作目录和无工具身份；不执行真实业务流程、不发送真实消息。外部资源只调用其所属工作流的只读检查入口，没有入口时记录 `not_checked`。
+
+## 可选 Cron
+
+`host_options.cron_jobs` 可声明由部署管理的 Hermes Cron。每项要求稳定 `id`、`schedule`、自包含 `prompt` 和 IANA `timezone`，可选 `deliver`、`failure_deliver`、`catch_up`、`skills`、`continuity`、`paused`。适配器使用 `agent-workflow-hub-<deployment-id>-<id>` 作为唯一受管名称，发现阶段从目标 Profile 的 `cron/jobs.json` 对账，apply 通过 Hermes 原生 `cron create/edit/pause/resume` 执行，verify 回读结构化存储；不解析终端表格，也不接管同名以外的用户任务。
+
+```json
+{
+  "host_options": {
+    "cron_jobs": [{
+      "id": "daily-sync",
+      "schedule": "0 4 * * *",
+      "prompt": "更新示例知识索引并报告结果。",
+      "timezone": "Asia/Shanghai",
+      "deliver": "local",
+      "catch_up": false
+    }]
+  }
+}
+```
+
+update 会按受管名称创建或更新所声明任务；从后续请求中省略某项不会自动删除现有任务，删除仍需独立、明确的破坏性操作授权。

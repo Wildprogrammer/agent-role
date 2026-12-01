@@ -180,7 +180,7 @@ def test_v2_discovery_apply_and_verify_on_mixed_newlines(
         reason="fixture",
     )),)
     if version == "0.2.2-rc.1":
-        with pytest.raises(DeepSeekHarnessAdapterError, match="does not register"):
+        with pytest.raises(DeepSeekHarnessAdapterError, match=r"does not register the \{\{cwd\}\}"):
             adapter.plan_writes(requested, snapshots, "Working directory is {{cwd}}.", facts)
         assert profile_patch.read_bytes() == original_patch
     writes = adapter.plan_writes(requested, snapshots, render_persona(requested, snapshots), facts)
@@ -204,13 +204,17 @@ def test_v2_discovery_apply_and_verify_on_mixed_newlines(
     assert adapter.verify(VerifyContext(
         manifest=manifest, staging_root=staging, behavior_evidence_path=None,
     )).status == "partially_verified"
-    profile_patch.write_bytes(actual_patch + b"\r\n# user note\r\n")
+    reformatted = actual_patch.replace(b'name: "Fixture Agent"', b"name: 'Fixture Agent'")
+    profile_patch.write_bytes(reformatted + b"\r\n# user note\r\n")
     assert adapter.verify(VerifyContext(
         manifest=manifest, staging_root=staging, behavior_evidence_path=None,
     )).status == "partially_verified"
     update = replace(requested, mode="update")
     assert adapter.plan_writes(update, snapshots, plan.persona, adapter.discover(update))
     profile_patch.write_bytes(actual_patch.replace(b"Fixture Agent", b"External edit"))
+    assert adapter.verify(VerifyContext(
+        manifest=manifest, staging_root=staging, behavior_evidence_path=None,
+    )).status == "failed"
     with pytest.raises(DeepSeekHarnessAdapterError, match="differs from its managed copy"):
         adapter.plan_writes(update, snapshots, plan.persona, adapter.discover(update))
     if version == "0.2.2-rc.1":

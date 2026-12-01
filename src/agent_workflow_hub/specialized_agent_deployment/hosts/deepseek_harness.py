@@ -40,6 +40,7 @@ from .deepseek_harness_v2 import (
     merge_v2_preset,
     render_v2_preset_patch,
     v2_preset_conflicts,
+    v2_preset_rows_match,
 )
 
 
@@ -803,7 +804,7 @@ class DeepSeekHarnessAdapter:
                         _stable_bytes(target_root / "preset.patch.yml").decode("utf-8"),
                         agent_id=request.agent_id,
                     )
-                    if previous != registered:
+                    if not v2_preset_rows_match(previous, registered):
                         raise DeepSeekHarnessV2Error("DSH Web Preset differs from its managed copy")
             self._check_v2_bundle_conflicts(request, facts)
             merged = merge_v2_preset(
@@ -1100,7 +1101,7 @@ class DeepSeekHarnessAdapter:
                     _stable_bytes(profile_patch).decode("utf-8"),
                     agent_id=manifest.agent_id,
                 )
-                static_ok = static_ok and expected is not None and actual == expected
+                static_ok = static_ok and v2_preset_rows_match(expected, actual)
             else:
                 static_ok = static_ok and (target_root / "agent.cordis.yml").is_file() and (target_root / "preset.yml").is_file()
             if servers and generation != "profile-v2":

@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -45,6 +45,10 @@ _ENV_PLATFORM_PREFIXES = {
     "QQBOT_": "qqbot",
     "YUANBAO_": "yuanbao",
 }
+_ENV_GATEWAY_PREFIXES = ("API_SERVER_", "HERMES_GATEWAY_")
+_ENV_ASSIGNMENT_RE = re.compile(
+    r"^[ \t]*(?:export[ \t]+)?(?:'([^'\r\n]+)'|([A-Za-z_][A-Za-z0-9_]*))[ \t]*=[ \t]*(.*)"
+)
 
 
 class HermesEnablementError(RuntimeError):
@@ -73,6 +77,8 @@ class HermesEnablementProjection:
     source_config_sha256: str
     target_before_sha256: str | None
     source_env_sha256: str
+    source_env_size: int
+    env_sha256: str
     target_env_before_sha256: str | None
     target_config_bytes: bytes = field(repr=False)
     gateway_config_bytes: bytes = field(repr=False)
@@ -103,7 +109,9 @@ class HermesEnablementProjection:
             "source_env": {
                 "path": str(self.source_env_path),
                 "sha256": self.source_env_sha256,
-                "size": len(self.env_bytes),
+                "size": self.source_env_size,
+                "filtered_sha256": self.env_sha256,
+                "filtered_size": len(self.env_bytes),
             },
             "target_env": {
                 "path": str(self.target_env_path),
@@ -480,20 +488,54 @@ def _mapping_at(document: dict[str, object], key: str) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
-def _env_platforms(env_bytes: bytes) -> set[str]:
+def _env_entries(env_bytes: bytes) -> Iterator[tuple[str, str]]:
+    """Yield each complete dotenv assignment without altering its formatting."""
     try:
-        text = env_bytes.decode("utf-8")
+        text = env_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HermesEnablementError("source Profile .env must be UTF-8") from None
-    platforms: set[str] = set()
-    for line in text.splitlines():
-        name = line.split("=", 1)[0].strip()
-        if not name or name.startswith("#"):
+
+    lines = iter(text.splitlines(keepends=True))
+    for raw in lines:
+        match = _ENV_ASSIGNMENT_RE.match(raw)
+        if match is None:
+            yield "", raw
             continue
-        for prefix, platform in _ENV_PLATFORM_PREFIXES.items():
-            if name.startswith(prefix):
-                platforms.add(platform)
-    return platforms
+        name = match[1] or match[2]
+        value = match[3]
+        if value[:1] not in ("'", '"'):
+            yield name, raw
+            continue
+        quote = value[0]
+        closing = re.compile(rf"^(?:\\.|[^{quote}\\])*{quote}", re.DOTALL)
+        if closing.match(value[1:]):
+            yield name, raw
+            continue
+        parts = [raw]
+        for continuation in lines:
+            parts.append(continuation)
+            if closing.match(continuation):
+                break
+        else:
+            raise HermesEnablementError("source Profile .env has an unclosed quoted value")
+        yield name, "".join(parts)
+
+
+def _env_platforms(env_bytes: bytes) -> set[str]:
+    return {
+        platform
+        for name, _ in _env_entries(env_bytes)
+        for prefix, platform in _ENV_PLATFORM_PREFIXES.items()
+        if name.startswith(prefix)
+    }
+
+
+def _filtered_profile_env(env_bytes: bytes) -> bytes:
+    """Copy model/provider settings without cloning inbound platform credentials."""
+    inbound = (*_ENV_PLATFORM_PREFIXES, *_ENV_GATEWAY_PREFIXES)
+    return "".join(
+        raw for name, raw in _env_entries(env_bytes) if not name.startswith(inbound)
+    ).encode("utf-8")
 
 
 def _merge_routes(
@@ -582,7 +624,8 @@ def build_enablement_projection(
         raise HermesEnablementError(f"required Hermes config is missing: {source_config_path}")
     if not source_env_path.is_file():
         raise HermesEnablementError(f"required source Profile .env is missing: {source_env_path}")
-    env_bytes = source_env_path.read_bytes()
+    source_env_bytes = source_env_path.read_bytes()
+    env_bytes = _filtered_profile_env(source_env_bytes)
     source = _read_yaml(source_config_path, required=True)
     target = _read_yaml(target_config_path, required=False)
     target_projection = copy.deepcopy(target)
@@ -604,7 +647,7 @@ def build_enablement_projection(
     source_platforms = source.get("platforms", {})
     if source_platforms is not None and type(source_platforms) is not dict:
         raise HermesEnablementError("source Profile platforms config must be an object")
-    disabled = set(options.platforms) | _env_platforms(env_bytes)
+    disabled = set(options.platforms) | _env_platforms(source_env_bytes)
     if type(source_platforms) is dict:
         disabled.update(
             key for key in cast(dict[object, object], source_platforms) if type(key) is str
@@ -640,7 +683,9 @@ def build_enablement_projection(
         target_env_path=target_env_path,
         source_config_sha256=_sha256(source_config_bytes),
         target_before_sha256=_optional_sha256(target_config_path),
-        source_env_sha256=_sha256(env_bytes),
+        source_env_sha256=_sha256(source_env_bytes),
+        source_env_size=len(source_env_bytes),
+        env_sha256=_sha256(env_bytes),
         target_env_before_sha256=_optional_sha256(target_env_path),
         target_config_bytes=_yaml_bytes(target_projection),
         gateway_config_bytes=_yaml_bytes(gateway_projection),

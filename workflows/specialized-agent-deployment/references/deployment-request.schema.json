@@ -164,6 +164,13 @@
                 "items": {
                   "$ref": "#/$defs/dshMcpServer"
                 }
+              },
+              "cron_jobs": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/hermesCronJob"
+                }
               }
             }
           }
@@ -304,6 +311,27 @@
       "required": ["enabled"],
       "properties": {
         "enabled": {"type": "boolean"}
+      }
+    },
+    "hermesCronJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "schedule", "prompt", "timezone"],
+      "properties": {
+        "id": {"$ref": "#/$defs/kebab"},
+        "schedule": {"type": "string", "minLength": 1},
+        "prompt": {"type": "string", "minLength": 1},
+        "timezone": {"type": "string", "minLength": 1},
+        "deliver": {"type": "string", "minLength": 1, "default": "local"},
+        "failure_deliver": {"type": "string", "minLength": 1},
+        "catch_up": {"type": "boolean", "default": false},
+        "skills": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/kebab"}
+        },
+        "continuity": {"type": "boolean", "default": false},
+        "paused": {"type": "boolean", "default": false}
       }
     },
     "kebab": {

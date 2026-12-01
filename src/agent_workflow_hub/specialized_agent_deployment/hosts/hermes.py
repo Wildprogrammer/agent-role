@@ -1,4 +1,4 @@
-"""Hermes 0.19.0 Profile adapter."""
+"""Hermes Profile adapter with versioned 0.22.x capabilities."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ import hashlib
 import json
 import os
 import re
-import yaml
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal, cast
+
+import yaml
 
 from ..contracts import (
     DeploymentRequest,
@@ -51,8 +53,17 @@ from .hermes_enablement import (
     build_enablement_projection,
     parse_enablement_request,
 )
+from .hermes_cron import (
+    HermesCronError,
+    cron_argv,
+    managed_cron_facts,
+    parse_cron_specs,
+    pause_resume_argv,
+    verify_cron_jobs,
+)
 
-VERIFIED_HERMES_VERSION = "0.20.6"
+VERIFIED_HERMES_VERSION = "0.22.5"
+HERMES_ENABLEMENT_MIN_VERSION = "0.20.6"
 HERMES_RUNS_API_MIN_VERSION = "0.21.0"
 BEHAVIOR_PROMPT_TEMPLATE = (
     "不要调用任何工具。仅返回 JSON："
@@ -300,8 +311,22 @@ class HermesAdapter:
             ("hermes", "profile", "list"), phase="preview"
         )
         self._profile_list_output = list_result.stdout
+        try:
+            cron_specs = parse_cron_specs(request)
+        except HermesCronError as exc:
+            raise HermesAdapterError(str(exc)) from exc
+        probes = list(_FEATURE_PROBES)
+        if cron_specs:
+            probes.extend(
+                (
+                    ("hermes", "cron", "create", "--help"),
+                    ("hermes", "cron", "edit", "--help"),
+                    ("hermes", "cron", "remove", "--help"),
+                    ("hermes", "cron", "list", "--help"),
+                )
+            )
         probe_results = [
-            self._runner.run(argv, phase="preview") for argv in _FEATURE_PROBES
+            self._runner.run(argv, phase="preview") for argv in probes
         ]
         features_available = (
             list_result.exit_code == 0
@@ -359,6 +384,16 @@ class HermesAdapter:
             "config_path": config_path,
             "terminal.cwd": terminal_cwd,
         }
+        if cron_specs:
+            jobs_path = target_root / "cron" / "jobs.json"
+            try:
+                facts["cron"] = {
+                    "jobs_path": str(jobs_path),
+                    "managed": list(managed_cron_facts(request, cron_specs, jobs_path)),
+                }
+            except HermesCronError as exc:
+                compatibility = "unverified"
+                facts["guidance"] = [str(exc)]
         api_collaborators = tuple(
             item
             for item in request.collaborators
@@ -445,7 +480,7 @@ class HermesAdapter:
         enablement = parse_enablement_request(request)
         if enablement is not None:
             if (
-                not _version_at_least(version, VERIFIED_HERMES_VERSION)
+                not _version_at_least(version, HERMES_ENABLEMENT_MIN_VERSION)
                 or not features_available
             ):
                 return HostFacts(
@@ -717,6 +752,52 @@ class HermesAdapter:
             )
             intents.append(intent)
 
+        try:
+            cron_specs = parse_cron_specs(request)
+        except HermesCronError as exc:
+            raise HermesAdapterError(str(exc)) from exc
+        cron_facts = facts.facts.get("cron", {})
+        managed = cron_facts.get("managed", []) if isinstance(cron_facts, Mapping) else []
+        by_id = {
+            item["id"]: item
+            for item in managed
+            if isinstance(item, Mapping) and type(item.get("id")) is str
+        }
+        jobs_path = Path(
+            cast(str, cron_facts.get("jobs_path"))
+            if isinstance(cron_facts, Mapping) and cron_facts.get("jobs_path")
+            else str(target_root / "cron" / "jobs.json")
+        )
+        for spec in cron_specs:
+            existing = by_id.get(spec.id, {})
+            existing_job_id = cast(str | None, existing.get("existing_job_id"))
+            argv = cron_argv(request, spec, existing_job_id=existing_job_id)
+            intents.append(
+                _command_intent(
+                    target=jobs_path,
+                    argv=argv,
+                    description=f"create or update managed Hermes Cron job {spec.id}",
+                    kind="cron-upsert",
+                    extra={"cron_id": spec.id, "existing_job_id": existing_job_id},
+                )
+            )
+            state_argv = pause_resume_argv(
+                request,
+                spec,
+                existing_job_id=existing_job_id,
+                existing_enabled=existing.get("existing_enabled"),
+            )
+            if state_argv is not None:
+                intents.append(
+                    _command_intent(
+                        target=jobs_path,
+                        argv=state_argv,
+                        description=f"reconcile Hermes Cron enabled state {spec.id}",
+                        kind="cron-state",
+                        extra={"cron_id": spec.id},
+                    )
+                )
+
         prompt = BEHAVIOR_PROMPT_TEMPLATE.format(
             agent_id=request.agent_id,
             primary_workflow=request.primary_workflow,
@@ -763,15 +844,17 @@ class HermesAdapter:
                     WriteIntent(
                         target=str(projection.target_env_path),
                         action="update" if projection.target_env_path.is_file() else "create",
-                        content_sha256=projection.source_env_sha256,
+                        content_sha256=projection.env_sha256,
                         size=len(projection.env_bytes),
-                        description="copy the complete active Profile environment by digest",
+                        description="copy model environment without inbound platform credentials",
                         expected_before_sha256=projection.target_env_before_sha256,
                         parameters={
                             "kind": "enablement-env-copy",
                             "source_path": str(projection.source_env_path),
                             "source_sha256": projection.source_env_sha256,
-                            "source_size": len(projection.env_bytes),
+                            "filtered_sha256": projection.env_sha256,
+                            "source_size": projection.source_env_size,
+                            "filtered_size": len(projection.env_bytes),
                         },
                     ),
                     WriteIntent(
@@ -935,6 +1018,25 @@ class HermesAdapter:
             if isinstance(exc, TransactionApplyError):
                 raise HermesAdapterError(str(exc)) from exc
             raise HermesAdapterError(f"Hermes apply failed: {exc}") from exc
+        cron_intents = [
+            item
+            for item in plan.writes
+            if item.parameters.get("kind") in {"cron-upsert", "cron-state"}
+        ]
+        for intent in cron_intents:
+            result = self._runner.run(
+                tuple(cast(list[str], intent.parameters["argv"])),
+                phase="apply",
+            )
+            if result.exit_code != 0:
+                return HostApplyResult(
+                    status="outcome_unknown",
+                    managed_paths=(*transaction.created, *transaction.updated),
+                    details={
+                        "reason": f"Hermes Cron command failed: {intent.parameters.get('cron_id')}",
+                        "profile_confirmed": profile_confirmed,
+                    },
+                )
         enablement_status = "not_requested"
         enablement_details: dict[str, object] = {}
         if parse_enablement_request(request) is not None:
@@ -1030,6 +1132,16 @@ class HermesAdapter:
             except (ValueError, OSError, yaml.YAMLError):
                 config_ok = False
         static_ok = static_ok and marker_ok and persona_ok and trees_ok and config_ok
+        try:
+            cron_specs = parse_cron_specs(request)
+            cron_ok = (
+                verify_cron_jobs(request, cron_specs, target_root / "cron" / "jobs.json")
+                if cron_specs
+                else True
+            )
+        except HermesCronError:
+            cron_ok = False
+        static_ok = static_ok and cron_ok
         if parse_enablement_request(request) is not None or request.collaborators:
             profile_path = target_root / "profile.yaml"
             try:
@@ -1162,14 +1274,14 @@ class HermesAdapter:
                         and hashlib.sha256(
                             projection.target_env_path.read_bytes()
                         ).hexdigest()
-                        == projection.source_env_sha256
+                        == projection.env_sha256
                     )
                     checks.append(
                         EnablementCheck(
                             name="environment",
                             status="passed" if environment_ok else "failed",
                             details={
-                                "sha256": projection.source_env_sha256,
+                                "sha256": projection.env_sha256,
                                 "size": len(projection.env_bytes),
                             },
                         )
@@ -1295,6 +1407,7 @@ class HermesAdapter:
                 "marker": marker_ok,
                 "skill_trees": trees_ok,
                 "config": config_ok,
+                "cron": cron_ok,
             },
             discovery={"status": "passed" if discovery_ok else "failed",
                        **({"mcp": {"status": "configured_not_probed"}} if bindings else {})},
@@ -1340,5 +1453,6 @@ __all__ = [
     "BEHAVIOR_PROMPT_TEMPLATE",
     "HermesAdapter",
     "HermesAdapterError",
+    "HERMES_ENABLEMENT_MIN_VERSION",
     "VERIFIED_HERMES_VERSION",
 ]

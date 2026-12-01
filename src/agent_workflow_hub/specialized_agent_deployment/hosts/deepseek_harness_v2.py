@@ -232,6 +232,37 @@ def extract_v2_preset(profile_patch: str, *, agent_id: str) -> str | None:
     return "\n".join(line[indent:] for line in profile_patch[start:end].splitlines()) + "\n"
 
 
+def _yaml_value(node: Node, ancestors: frozenset[int] = frozenset()) -> object:
+    """Keep YAML tags (including !!js) and values without executing constructors."""
+    if id(node) in ancestors:
+        raise DeepSeekHarnessV2Error("DSH Preset contains a recursive YAML alias")
+    if isinstance(node, ScalarNode):
+        return node.tag, node.value
+    ancestors = ancestors | {id(node)}
+    if isinstance(node, SequenceNode):
+        return node.tag, tuple(_yaml_value(child, ancestors) for child in node.value)
+    if isinstance(node, MappingNode):
+        fields: dict[str, object] = {}
+        for key, child in node.value:
+            if not isinstance(key, ScalarNode) or key.value in fields:
+                raise DeepSeekHarnessV2Error("DSH Preset contains an invalid or duplicate YAML key")
+            fields[key.value] = (key.tag, _yaml_value(child, ancestors))
+        return node.tag, fields
+    raise DeepSeekHarnessV2Error("unsupported DSH Preset YAML node")
+
+
+def v2_preset_rows_match(expected: str | None, actual: str | None) -> bool:
+    """Compare extracted rows across Web editor formatting changes."""
+    if expected is None or actual is None:
+        return False
+    try:
+        left = yaml.compose(expected, Loader=yaml.SafeLoader)
+        right = yaml.compose(actual, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        raise DeepSeekHarnessV2Error("invalid DSH Preset YAML") from None
+    return left is not None and right is not None and _yaml_value(left) == _yaml_value(right)
+
+
 def merge_v2_preset(profile_patch: str, preset_patch: str, *, agent_id: str) -> str:
     """Insert or replace one managed row, preserving unrelated YAML bytes."""
     row = extract_v2_preset(preset_patch, agent_id=agent_id)
@@ -265,4 +296,5 @@ __all__ = [
     "merge_v2_preset",
     "render_v2_preset_patch",
     "v2_preset_conflicts",
+    "v2_preset_rows_match",
 ]

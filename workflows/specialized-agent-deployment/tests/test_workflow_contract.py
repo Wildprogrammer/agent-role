@@ -34,7 +34,7 @@ def test_workflow_declares_exact_contract() -> None:
     contract = validate_skill(SKILL_PATH, frontmatter, body)
 
     assert contract.name == "specialized-agent-deployment"
-    assert contract.metadata["workflow-version"] == "0.6.1"
+    assert contract.metadata["workflow-version"] == "0.7.0"
     assert json.loads(contract.metadata["required-capabilities"]) == []
     assert "roles" not in contract.metadata
     assert json.loads(contract.metadata["entrypoints"]) == EXPECTED_ENTRYPOINTS
@@ -127,6 +127,10 @@ def test_request_schema_is_closed_and_limits_supported_hosts() -> None:
     assert enablement["properties"]["mode"]["const"] == "full"
     assert enablement["properties"]["source_profile"]["const"] == "active"
     assert "minItems" not in enablement["properties"]["platforms"]
+    assert schema["$defs"]["dshSchedule"]["required"] == ["enabled"]
+    cron = schema["$defs"]["hermesCronJob"]
+    assert set(cron["required"]) == {"id", "schedule", "prompt", "timezone"}
+    assert cron["additionalProperties"] is False
     mcp = schema["$defs"]["dshMcpServer"]
     assert mcp["additionalProperties"] is False
     assert set(mcp["required"]) == {"workflow", "server_name", "command", "args", "cwd"}

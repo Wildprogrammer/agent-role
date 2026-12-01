@@ -76,6 +76,7 @@ def prepare_profiles(tmp_path: Path) -> tuple[Path, str]:
         encoding="utf-8",
     )
     (source / ".env").write_text(
+        "OPENAI_API_KEY=SYNTHETIC_ENABLEMENT_TOKEN_MODEL_ENV\n"
         "TELEGRAM_BOT_TOKEN=SYNTHETIC_ENABLEMENT_TOKEN_TELEGRAM\n"
         "WEIXIN_TOKEN=SYNTHETIC_ENABLEMENT_TOKEN_WEIXIN\n",
         encoding="utf-8",
@@ -180,7 +181,11 @@ def test_projection_copies_managed_model_env_and_plans_single_gateway_routes(
             "enabled": True,
         },
     ]
-    assert projection.env_bytes.startswith(b"TELEGRAM_BOT_TOKEN=")
+    assert projection.env_bytes.replace(b"\r\n", b"\n") == (
+        b"OPENAI_API_KEY=SYNTHETIC_ENABLEMENT_TOKEN_MODEL_ENV\n"
+    )
+    assert b"TELEGRAM_BOT_TOKEN" not in projection.env_bytes
+    assert b"WEIXIN_TOKEN" not in projection.env_bytes
     redacted = json.dumps(projection.redacted_facts(), ensure_ascii=False)
     assert "SYNTHETIC_ENABLEMENT_TOKEN_" not in redacted
     assert "SYNTHETIC_ENABLEMENT_TOKEN_" not in repr(projection)
@@ -345,3 +350,28 @@ def test_unknown_restart_result_retains_evidence_without_replay(tmp_path: Path) 
     assert result.status == "outcome_unknown"
     assert transaction.backup_root.is_dir()
     assert len(runner.calls) == 1
+
+
+def test_profile_env_filter_handles_bom_export_and_quoted_values() -> None:
+    from agent_workflow_hub.specialized_agent_deployment.hosts.hermes_enablement import (
+        _env_platforms,
+        _filtered_profile_env,
+    )
+
+    source = (
+        b"\xef\xbb\xbfexport 'WEIXIN_TOKEN'=\"fixture-first\r\n"
+        b"fixture-continuation\\\"value\"\r\n"
+        b"API_SERVER_KEY=fixture-server\r\n"
+        b"HERMES_GATEWAY_TOKEN=fixture-gateway\r\n"
+        b"OPENAI_API_KEY=fixture-model\r\n"
+        b"MODEL_CONFIG='first\r\n"
+        b"WEIXIN_TOKEN=fixture-quoted-model-content\r\n"
+        b"last'\r\n"
+    )
+    assert _env_platforms(source) == {"weixin"}
+    assert _filtered_profile_env(source) == (
+        b"OPENAI_API_KEY=fixture-model\r\n"
+        b"MODEL_CONFIG='first\r\n"
+        b"WEIXIN_TOKEN=fixture-quoted-model-content\r\n"
+        b"last'\r\n"
+    )

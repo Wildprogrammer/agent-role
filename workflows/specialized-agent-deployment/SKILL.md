@@ -4,7 +4,7 @@ description: Use when one existing primary workflow and explicitly selected supp
 compatibility: Agent Workflow Hub spec 1.0; supports existing Hermes Profiles and DeepSeek Harness Web user Presets without installing or upgrading either host.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.6.1"
+  workflow-version: "0.7.0"
   display-name: "Specialized Agent Deployment"
   execution-modes: '["single-agent"]'
   no-multi-agent-fallback: "serial"
@@ -28,7 +28,7 @@ metadata:
 
 ## 非目标
 
-不安装或修改宿主程序本身，不安装全局依赖，不改变全局默认 Agent/Preset，不提供 headless 部署路径。独立部署可在预览指定的新版本目录准备 Hub 源码与副本本地依赖；只有用户明确选择 `isolated` 时才创建私有 Python 环境。不因此扩大到任意应用或模型安装。Hermes 完整启用只允许在目标 Profile 本地迁移已确认的模型配置和完整 `.env`；凭据值不得进入 Hub 输出、manifest、日志、命令参数、Git 或模型上下文。缺少可运行前提时只输出指导态。
+不安装或修改宿主程序本身，不安装全局依赖，不改变全局默认 Agent/Preset，不提供 headless 部署路径。独立部署可在预览指定的新版本目录准备 Hub 源码与副本本地依赖；只有用户明确选择 `isolated` 时才创建私有 Python 环境。不因此扩大到任意应用或模型安装。Hermes 完整启用会迁移已确认的模型配置和过滤平台及 Gateway 入口凭据后的环境变量；凭据值不得进入 Hub 输出、manifest、日志、命令参数、Git 或模型上下文。缺少可运行前提时只输出指导态。
 
 ## 输入
 
@@ -51,6 +51,8 @@ DSH/Hermes 选择需要 MCP 的工作流时，将按所属 Skill 核实的启动
 只有用户未说明且会改变 Agent 能力边界的信息才需澄清。提问应简述原因；普通澄清不是确认门。
 
 选择 Hermes 后，先询问用户“是否需要完整启用”。如需要，再询问“选择哪些消息平台路由给该专用 Agent”，并在意图不明显时说明：这会决定哪些平台的全部入站消息切换到目标 Profile。用户可以明确只使用 Desktop Bot Mode，此时 `platforms: []`，完整启用仍迁移模型和环境并启用多 Profile Gateway，但不新增外部平台路由。上述问题属于能力范围澄清，不是新增确认门；不需要完整启用时继续原有核心部署，不增加任何启用动作。
+
+定时能力必须显式请求：DSH 使用 `host_options.schedule.enabled` 控制新版提醒工具是否进入 Preset；Hermes 使用 `host_options.cron_jobs` 部署具名 Cron。两者都进入同一 plan SHA 和唯一部署确认，不默认创建任务，也不接管用户已有任务。
 
 ## 输出与命名规则
 
