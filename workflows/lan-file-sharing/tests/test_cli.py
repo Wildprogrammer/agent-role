@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_workflow_hub.lan_file_sharing import cli
+from agent_workflow_hub.lan_file_sharing import cli, runtime
 from agent_workflow_hub.lan_file_sharing.runtime import RuntimeInspection
 
 
@@ -246,6 +246,114 @@ def test_install_uses_the_explicit_archive_confirmation(
     assert captured["hub_root"] == ROOT
     assert captured["confirmed_asset_sha256"] == digest
     assert json.loads(capsys.readouterr().out)["status"] == "ready"
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_doctor_and_run_reuse_compatible_existing_dufs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, explicit: bool
+) -> None:
+    executable = tmp_path / "dufs.exe"
+    executable.touch()
+    option = ["--dufs-path", str(executable)] if explicit else []
+    common = ["--hub-root", str(tmp_path), *option]
+    which = (lambda _name: None) if explicit else (lambda _name: str(executable))
+    launched = []
+
+    class Probe:
+        def run(self, argv, **kwargs):
+            assert argv[0] == str(executable)
+            output = {
+                "--version": "dufs 0.47.0",
+                "--help": "--bind --port --auth --config",
+            }
+            return runtime.RunnerResult(0, output[argv[-1]], "")
+
+    def launch(argv, **kwargs):
+        launched.append(argv)
+        return SimpleNamespace(returncode=0)
+
+    def unexpected_asset(*args, **kwargs):
+        pytest.fail("a compatible existing executable does not require an install asset")
+
+    monkeypatch.setattr(runtime, "SubprocessVersionRunner", Probe)
+    monkeypatch.setattr(cli, "_asset", unexpected_asset)
+    assert cli.main(["doctor", *common], which=which) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["source"] == ("explicit" if explicit else "path")
+    assert report["runtime"]["version"] == "0.47.0"
+    assert report["installation"] is None
+    assert cli.main(
+        ["run", *common, "--", "--port", "5001"], which=which, process_runner=launch
+    ) == 0
+    assert launched == [[str(executable), "--port", "5001"]]
+
+
+@pytest.mark.parametrize(
+    ("version", "options"),
+    [
+        ("0.45.0", "--bind --port --auth --config"),
+        ("0.47.0-beta.1", "--bind --port --auth --config"),
+        ("0.47.0", "--bind --port --config"),
+    ],
+)
+def test_incompatible_existing_dufs_only_falls_back_for_path_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, version: str, options: str
+) -> None:
+    executable = tmp_path / "dufs.exe"
+    executable.touch()
+    launched = []
+
+    class Probe:
+        def run(self, argv, **kwargs):
+            output = f"dufs {version}" if argv[-1] == "--version" else options
+            return runtime.RunnerResult(0, output, "")
+
+    def launch(argv, **kwargs):
+        launched.append(argv)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(runtime, "SubprocessVersionRunner", Probe)
+    monkeypatch.setattr(cli, "_asset", lambda *args, **kwargs: object())
+    monkeypatch.setattr(cli, "inspect_runtime", lambda *_args: READY)
+    command = ["run", "--hub-root", str(tmp_path)]
+    which = lambda _name: str(executable)
+    assert cli.main(
+        [*command, "--dufs-path", str(executable), "--", "--port", "5001"],
+        which=which,
+        process_runner=launch,
+    ) == 3
+    assert launched == []
+    assert json.loads(capsys.readouterr().err)["category"] == "needs_dependency"
+    assert cli.main(
+        [*command, "--", "--port", "5001"], which=which, process_runner=launch
+    ) == 0
+    assert launched == [[READY.executable, "--port", "5001"]]
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_discovered_managed_dufs_still_requires_the_asset_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, explicit: bool
+) -> None:
+    asset = cli._asset(ROOT, system="Windows", machine="AMD64")
+    managed = runtime.runtime_path(tmp_path, asset)
+    managed.parent.mkdir(parents=True)
+    managed.write_bytes(b"not the official executable")
+    args = ["run", "--hub-root", str(tmp_path)]
+    if explicit:
+        args.extend(["--dufs-path", str(managed)])
+
+    def reject_probe(*args, **kwargs):
+        pytest.fail("an invalid managed executable must not run, even for a probe")
+
+    monkeypatch.setattr(cli, "_asset", lambda *args, **kwargs: asset)
+    monkeypatch.setattr(cli, "inspect_existing_runtime", reject_probe)
+    monkeypatch.setattr(runtime, "SubprocessVersionRunner", reject_probe)
+    assert cli.main(
+        [*args, "--", "--version"],
+        which=lambda _name: str(managed),
+        process_runner=reject_probe,
+    ) == 3
+    assert json.loads(capsys.readouterr().err)["category"] == "needs_dependency"
 
 
 def test_run_forwards_native_dufs_argv_without_reinterpreting_flags(

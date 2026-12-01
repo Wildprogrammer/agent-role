@@ -66,7 +66,7 @@ metadata:
 
 完整阅读 `capabilities/cli/agent-device/CAPABILITY.md` 和选用图片能力时的 `capabilities/python/airtest/CAPABILITY.md`。先执行 `doctor --mode explore|image|full`，再执行 `devices`；doctor 是只读检查，不自动安装或连接未授权设备。
 
-`cli.agent-device` 是必需能力，锁定 `agent-device@0.21.19`，要求 Node.js `>=22.12`。本地存在 CLI 不等于宿主已经连接 agent-device MCP；动态 MCP 路径必须由当前宿主实际工具清单证明。安装只按能力契约允许的固定版本、来源、完整性和目标执行。
+`cli.agent-device` 是必需能力，要求 Node.js `>=22.12`。`doctor`、设备枚举和回放共用运行时选择，优先复用 PATH 中通过 CLI 探测的 0.21.19 或更新稳定版本，Hub 安装固定使用 `agent-device@0.21.19`。本地存在 CLI 不等于宿主已经连接 agent-device MCP；动态 MCP 路径必须由当前宿主实际工具清单证明。安装只按能力契约允许的固定版本、来源、完整性和目标执行。
 
 `python.airtest` 只在 `image-replay` 槽位被选择时需要，锁定 Airtest 1.4.3 并使用工作流私有 Python 3.11 runtime。Windows x64 移动 profile 具有 hash lock；macOS arm64 和 Linux x64 当前因上游 `pywin32` 依赖无法生成可安装 lock，doctor 必须报告 `unverified-runtime-lock`，不得声称图片路径 ready，也不得伪造哈希或放宽 `--require-hashes`。
 

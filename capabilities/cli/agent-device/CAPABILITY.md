@@ -23,7 +23,7 @@ hosts:
   claude-code: "conditional"
   hermes: "conditional"
   opencode: "conditional"
-detect: {mode: "read-only", command: "<workspace-shared agent-device> --version"}
+detect: {mode: "read-only", command: "agent-device --version"}
 permissions: ["enumerate and control the explicitly selected mobile device", "start the local agent-device daemon and session", "write workflow-private screenshots, logs, scripts, and evidence"]
 network: {required_for_install: true, required_for_core_use: false}
 data_access: ["accessibility snapshots and screenshots from the selected device", "user-approved text and gestures", "device logs requested by the workflow"]
@@ -39,7 +39,7 @@ automation_status: "conditional"
 
 ## 官方获取与文档
 
-只使用 Callstack 官方 npm 包 `agent-device@0.21.19`。源码和使用说明分别来自 frontmatter 中的官方仓库与文档站；安装包必须匹配 npm SHA-512 `sha512-XQhWY3znSRkVjVmijV1Ds0kJMQR0Iv7VdY3pzNqTv6zMdMqha4eDZEwsCOWRbT5Nz1TNFm3ObPju3TzlVMlP5Q==`。
+Hub 安装固定使用 Callstack 官方 npm 包 `agent-device@0.21.19`。源码和使用说明分别来自 frontmatter 中的官方仓库与文档站；安装包必须匹配 npm SHA-512 `sha512-XQhWY3znSRkVjVmijV1Ds0kJMQR0Iv7VdY3pzNqTv6zMdMqha4eDZEwsCOWRbT5Nz1TNFm3ObPju3TzlVMlP5Q==`。
 
 ## 系统、架构、运行时和硬件支持
 
@@ -47,11 +47,11 @@ Windows、macOS 和 Linux 均按上游文档登记，运行时要求 Node.js 22.
 
 ## 五种宿主兼容矩阵
 
-Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 均可通过工作流 CLI 条件式调用固定运行时。宿主必须能够执行 argv、访问工作流 staging，并让用户明确选择设备；不得把能力目录登记解释为 MCP 已自动注册或设备已授权。
+Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 均可通过工作流 CLI 调用通过兼容性检查的运行时。宿主必须能够执行 argv、访问工作流 staging，并让用户明确选择设备；不得把能力目录登记解释为 MCP 已自动注册或设备已授权。
 
 ## 只读检测
 
-检测仅对 `<HUB_ROOT>/workspace/shared/runtimes/agent-device/0.21.19/` 中固定入口执行 `--version`，并核对包锁和版本。检测不安装依赖、不启动设备会话、不接受 ADB 授权，也不触碰设备数据。
+优先复用 PATH 中的官方稳定版本，最低版本为 0.21.19。探测检查 `devices`、`replay`、`wait`、`close` 命令和回放所需的 `--keep-session`、`--env` 参数。PATH 没有兼容运行时时，检查 Hub 在 `<HUB_ROOT>/workspace/shared/runtimes/agent-device/0.21.19/` 安装的版本。探测不安装依赖或启动设备会话。工作流通过已有设备枚举检验实际设备连接。
 
 ## 各系统安装
 

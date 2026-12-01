@@ -29,7 +29,7 @@ hosts:
   opencode: "unverified"
 detect:
   mode: "read-only"
-  command: "<workspace-shared dufs executable> --version"
+  command: "dufs --version"
 permissions: ["write the exact workspace-shared Dufs runtime after confirmation", "run user-approved native Dufs arguments"]
 network:
   required_for_install: true
@@ -44,7 +44,7 @@ installation:
 
 ## 能力用途和非目标
 
-提供固定版本 Dufs 0.46.0 的完整原生 CLI/config 能力。适配层只负责固定运行时检测、受控安装和 argv 透传，不复制或裁剪 Dufs 的文件服务、认证、TLS、读写、删除、搜索、归档、哈希、CORS、日志或页面渲染功能。
+提供通过兼容性检查的 Dufs 原生 CLI/config 能力。适配层只负责运行时检测、受控安装和 argv 透传，不复制或裁剪 Dufs 的文件服务、认证、TLS、读写、删除、搜索、归档、哈希、CORS、日志或页面渲染功能。
 
 ## 官方获取与文档
 
@@ -60,7 +60,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 的登记状态均为 `unve
 
 ## 只读检测
 
-检测只对固定 workspace-shared 路径中的可执行文件校验 SHA-256，并以参数数组执行 `--version`，要求唯一输出证明版本为 0.46.0。不会启动监听、修改文件或访问网络，也不会用 PATH 中的其它版本替代。
+`doctor` 优先检查显式 `--dufs-path` 或 PATH 中的已有 Dufs，要求稳定版本至少为 0.46.0，并通过 `--help` 确认提供 `--bind`、`--port`、`--auth`、`--config`。Windows 上使用原生 Dufs .exe。PATH 缺少兼容版本时，校验 Hub 在工作区安装的 Dufs 0.46.0 的 SHA-256 和版本。检测不启动监听或安装依赖。
 
 ## 各系统安装
 
@@ -74,7 +74,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 的登记状态均为 `unve
 python <HUB_ROOT>/workflows/lan-file-sharing/scripts/lan_file_sharing.py run --hub-root <HUB_ROOT> -- <DUFS_ARGS...>
 ```
 
-`--` 后的每个字符串原样传给固定 Dufs 可执行文件。例如可传服务路径、`--config`、绑定、认证、TLS、上传、删除、搜索或渲染参数。成功判据是固定运行时检测通过、实际 argv 与用户批准内容一致，并返回 Dufs 原生输出和退出码。
+`--` 后的每个字符串原样传给通过检测的 Dufs 可执行文件。例如可传服务路径、`--config`、绑定、认证、TLS、上传、删除、搜索或渲染参数。成功判据是所选运行时检测通过、实际 argv 与用户批准内容一致，并返回 Dufs 原生输出和退出码。
 
 ## 权限、网络、数据和遥测
 

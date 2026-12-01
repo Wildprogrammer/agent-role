@@ -6,6 +6,7 @@ import json
 import math
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -14,6 +15,8 @@ from pathlib import Path
 
 from .agent_device_runtime import (
     AGENT_DEVICE_VERSION,
+    MINIMUM_AGENT_DEVICE_VERSION,
+    AgentDeviceProbe,
     AgentDeviceRuntime,
     RuntimeFailure,
     agent_device_executable,
@@ -97,8 +100,25 @@ def _digest(value: str) -> str:
     return value
 
 
+def _probe_agent_runtime() -> tuple[AgentDeviceProbe, str]:
+    managed = agent_device_executable(HUB_ROOT)
+    discovered = shutil.which("agent-device")
+    if discovered:
+        path = Path(discovered).resolve()
+        if path != managed:
+            existing = probe_agent_device(path)
+            if existing.status == "ready":
+                return existing, "path"
+            pinned = probe_agent_device(managed)
+            return (existing, "path") if pinned.status == "missing" else (pinned, "managed")
+    return probe_agent_device(managed), "managed"
+
+
 def _make_agent_runtime() -> AgentDeviceRuntime:
-    return AgentDeviceRuntime(agent_device_executable(HUB_ROOT))
+    probe, _source = _probe_agent_runtime()
+    if probe.status != "ready" or probe.executable is None:
+        raise RuntimeFailure(f"agent_device_not_ready: {probe.status}")
+    return AgentDeviceRuntime(probe.executable)
 
 
 def _make_airtest_runtime() -> AirtestRuntime:
@@ -217,18 +237,15 @@ def _ime_helper_status(serial: str) -> dict[str, object]:
 
 
 def _doctor(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
-    executable = agent_device_executable(HUB_ROOT)
-    probe = probe_agent_device(executable)
+    probe, source = _probe_agent_runtime()
     devices = ()
-    if probe.status == "ready":
+    if probe.status == "ready" and probe.executable is not None:
         try:
-            devices = _make_agent_runtime().devices()
+            devices = AgentDeviceRuntime(probe.executable).devices()
             if args.serial is not None:
                 devices = (bind_android_device(devices, args.serial),)
         except RuntimeFailure as exc:
-            if str(exc).startswith("ambiguous_device"):
-                devices = tuple(_make_agent_runtime().devices())
-            else:
+            if not str(exc).startswith("ambiguous_device"):
                 devices = ()
     lock_status = _runtime_lock_status()
     airtest_ready = _airtest_ready()
@@ -254,6 +271,10 @@ def _doctor(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
         **readiness,
         "agent_device_version": probe.version,
         "expected_agent_device_version": AGENT_DEVICE_VERSION,
+        "minimum_agent_device_version": str(MINIMUM_AGENT_DEVICE_VERSION),
+        "agent_device_source": source,
+        "agent_device_probe": probe.status,
+        "agent_device_executable": str(probe.executable) if probe.executable else None,
         "airtest_version": "1.4.3" if airtest_ready else None,
         "runtime_lock": lock_status,
         "ime_helper": ime_helper,

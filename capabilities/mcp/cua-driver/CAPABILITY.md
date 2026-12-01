@@ -56,7 +56,7 @@ Codex、OpenClaw、Claude Code 和 Hermes 只有在当前任务实际列出 Cua 
 
 ## 只读检测
 
-先用绝对解析到的可执行文件运行 `--version`，要求精确为 0.23.2；再用 argv 运行 `call health_report --json {} --compact`。检测设置超时，不经过 shell，不截图、不列窗口、不发送输入。`overall=failed` 为不可用；`degraded` 必须结合任务所需的 UIA/AX 或截图检查判断，不能直接宣称完全就绪。
+先用绝对解析到的可执行文件运行 `--version`，要求稳定版至少为 0.23.2。再用 argv 运行 `call health_report --json {} --compact`，要求健康报告符合 schema 1 且报告版本与 `--version` 一致。检测设置超时，不经过 shell，不截图、不列窗口、不发送输入。`overall=failed` 为不可用；`degraded` 必须结合任务所需的 UIA/AX 或截图检查判断，不能直接宣称完全就绪。
 
 ## 各系统安装
 

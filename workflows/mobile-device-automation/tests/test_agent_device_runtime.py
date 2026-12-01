@@ -58,11 +58,38 @@ def _device(serial: str, *, claimed_by: str | None = None) -> AndroidDevice:
     )
 
 
-def test_probe_accepts_only_02119(fake_runner: FakeRunner, executable: Path) -> None:
-    fake_runner.stdout = "agent-device 0.21.19\n"
-    assert probe_agent_device(executable, runner=fake_runner).status == "ready"
-    fake_runner.stdout = "agent-device 0.21.18\n"
+@pytest.mark.parametrize(
+    ("version", "replay_options", "expected"),
+    [
+        ("0.21.19", "--keep-session --env", "ready"),
+        ("0.22.0", "--keep-session --env", "ready"),
+        ("0.22.0", "--env", "incompatible-contract"),
+    ],
+)
+def test_probe_requires_the_replay_contract(
+    executable: Path, version: str, replay_options: str, expected: str
+) -> None:
+    outputs = {
+        ("--version",): f"agent-device {version}\n",
+        ("help", "commands"): "  close [app]\n  devices\n  replay <path>\n  wait <selector>\n",
+        ("replay", "--help"): replay_options,
+    }
+
+    def runner(argv, *, timeout_seconds: float) -> ProcessResult:
+        assert argv[0] == str(executable)
+        return ProcessResult(0, outputs[tuple(argv[1:])], "")
+
+    probe = probe_agent_device(executable, runner=runner)
+    assert (probe.status, probe.version) == (expected, version)
+
+
+@pytest.mark.parametrize("version", ["0.21.18", "0.22.0-beta.1"])
+def test_probe_rejects_older_or_prerelease_versions(
+    fake_runner: FakeRunner, executable: Path, version: str
+) -> None:
+    fake_runner.stdout = f"agent-device {version}\n"
     assert probe_agent_device(executable, runner=fake_runner).status == "wrong-version"
+    assert fake_runner.argv == [str(executable), "--version"]
 
 
 def test_probe_reports_missing_executable(tmp_path: Path, fake_runner: FakeRunner) -> None:

@@ -11,10 +11,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
+from packaging.version import Version
+
 from .models import ViewportSpec
 
 
 AGENT_DEVICE_VERSION = "0.21.19"
+MINIMUM_AGENT_DEVICE_VERSION = Version("0.21.19")
+_REQUIRED_AGENT_DEVICE_COMMANDS = frozenset({"devices", "replay", "wait", "close"})
+_REQUIRED_REPLAY_OPTIONS = frozenset({"keep-session", "env"})
 MAX_OUTPUT_BYTES = 1_048_576
 MAX_PUBLIC_DETAIL_CHARS = 768
 PARAMETER_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -301,12 +306,33 @@ def probe_agent_device(
         return AgentDeviceProbe(status="runtime-failed", executable=fixed)
     if result.returncode != 0:
         return AgentDeviceProbe(status="runtime-failed", executable=fixed)
-    match = re.fullmatch(r"\s*(?:agent-device\s+)?([0-9]+\.[0-9]+\.[0-9]+)\s*", result.stdout)
+    match = re.fullmatch(
+        r"\s*(?:agent-device\s+)?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\s*",
+        result.stdout,
+    )
     if not match:
         return AgentDeviceProbe(status="wrong-version", executable=fixed)
     version = match.group(1)
-    status = "ready" if version == AGENT_DEVICE_VERSION else "wrong-version"
-    return AgentDeviceProbe(status=status, version=version, executable=fixed)
+    if Version(version) < MINIMUM_AGENT_DEVICE_VERSION:
+        return AgentDeviceProbe(status="wrong-version", version=version, executable=fixed)
+
+    try:
+        commands = runner([str(fixed), "help", "commands"], timeout_seconds=10.0)
+        replay_help = runner([str(fixed), "replay", "--help"], timeout_seconds=10.0)
+    except RuntimeFailure:
+        return AgentDeviceProbe(status="runtime-failed", version=version, executable=fixed)
+    command_names = re.findall(r"^[ \t]+([a-z][a-z-]*)\b", commands.stdout, re.MULTILINE)
+    replay_options = re.findall(r"--([\w-]+)", replay_help.stdout)
+    compatible = (
+        commands.returncode == replay_help.returncode == 0
+        and _REQUIRED_AGENT_DEVICE_COMMANDS.issubset(command_names)
+        and _REQUIRED_REPLAY_OPTIONS.issubset(replay_options)
+    )
+    return AgentDeviceProbe(
+        status="ready" if compatible else "incompatible-contract",
+        version=version,
+        executable=fixed,
+    )
 
 
 def _claimed_by(item: dict[str, object]) -> str | None:

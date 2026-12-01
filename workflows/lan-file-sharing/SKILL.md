@@ -1,7 +1,7 @@
 ---
 name: lan-file-sharing
 description: Use when an agent needs temporary local, LAN, or explicitly approved public file sharing through Dufs, Python http.server fallback, or an optional ngrok tunnel.
-compatibility: Agent Workflow Hub spec 1.0; requires Python 3.11+, with pinned Dufs 0.46.0 and user-managed ngrok as optional capabilities.
+compatibility: Agent Workflow Hub spec 1.0; requires Python 3.11+, with Dufs >=0.46.0 and user-managed ngrok as optional capabilities.
 metadata:
   spec-version: "1.0"
   workflow-version: "0.3.0"
@@ -32,11 +32,11 @@ metadata:
 - 不把 `http.server` 冒充 Dufs：它没有上传、删除、认证、搜索、归档或 Dufs 配置能力。
 - 不安装、认证或管理 ngrok 账户，不读取或记录 authtoken，也不自动选择其它隧道服务。
 - 不自动修改防火墙、网络配置、系统服务或路由器设置。
-- 不使用浮动版本、包管理器、Docker、Cargo、Git clone 或系统级安装替代固定运行时。
+- Hub 安装使用固定版本和清单摘要，安装范围限于工作区。不得用包管理器、Docker、Cargo、Git clone 或系统级安装替代 Hub 的安装流程。
 
 ## 输入
 
-Dufs 模式的输入是 Dufs 0.46.0 原生 argv，放在 `run` 的 `--` 之后。可直接使用服务路径和任意上游参数，也可使用 `--config <ABSOLUTE_CONFIG_PATH>`。
+Dufs 模式的输入是所选 Dufs 的原生 argv，放在 `run` 的 `--` 之后。可直接使用服务路径和任意上游参数，也可使用 `--config <ABSOLUTE_CONFIG_PATH>`。
 
 基础模式显式接收绝对目录、绑定地址和端口。ngrok 模式显式接收本地 HTTP 端口；`--` 后是直接追加到 `ngrok http <port>` 的原生参数，但拒绝会暴露密钥的 `--authtoken`，认证必须在工作流外预配置。需要确认参数时分别运行原生命令帮助，并以对应固定或已检测版本的官方文档为准。
 
@@ -48,7 +48,7 @@ Dufs 模式的输入是 Dufs 0.46.0 原生 argv，放在 `run` 的 `--` 之后�
 
 ## 依赖和运行前检查
 
-需要 Dufs 时先运行 `doctor`。它只读验证当前平台的固定资产、工作区运行时 SHA-256 和 Dufs 0.46.0 版本，并报告唯一安装候选。缺少运行时时，展示候选 URL、大小、归档摘要、可执行文件摘要和目标目录；得到中风险安装确认后才运行 `install`。用户拒绝安装且需求仅为临时只读下载时改用基础模式，不把基础模式作为 Dufs 功能等价替代。
+需要 Dufs 时先运行 `doctor`。它优先复用 PATH 中稳定版 Dufs 0.46.0 或更新版本，检查其帮助是否包含绑定、端口、认证和配置选项。也可给 `doctor` 和 `run` 传入同一个 `--dufs-path <ABSOLUTE_DUFS_PATH>`。PATH 中没有兼容版本时，检查 Hub 安装的 Dufs 0.46.0 和 SHA-256。缺少运行时时，展示候选 URL、大小、归档摘要、可执行文件摘要和目标目录；得到中风险安装确认后才运行 `install`。用户拒绝安装且需求仅为临时只读下载时改用基础模式，不把基础模式作为 Dufs 功能等价替代。
 
 固定资产来自 `cli.dufs` 的 `assets-v0.46.0.json`。安装只写入 `<HUB_ROOT>/workspace/shared/runtimes/dufs/0.46.0/`，不写系统目录。
 
@@ -82,7 +82,7 @@ Dufs 模式的输入是 Dufs 0.46.0 原生 argv，放在 `run` 的 `--` 之后�
 
 ## 失败恢复
 
-固定运行时缺失、摘要或版本不匹配时停止 Dufs 路径并返回诊断，不回退 PATH 中的其它 Dufs 版本。用户同意且需求简单时可切换基础模式。Dufs、Python 或 ngrok 的参数错误、端口冲突、认证错误和文件权限错误均保留原生输出；不要用自建逻辑模拟失败功能。
+显式指定的 Dufs 缺失或与工作流不兼容时，`doctor` 报告诊断，`run` 停止。自动选择时需要有一个兼容的 PATH 版本或通过摘要校验的工作区版本。用户同意且需求简单时可切换基础模式。Dufs、Python 或 ngrok 的参数错误、端口冲突、认证错误和文件权限错误均保留原生输出；不要用自建逻辑模拟失败功能。
 
 宿主终端意外中断后，先检查该终端启动的进程是否仍存在；只处理能够归属于本次会话的进程，不按名称批量结束其它 Dufs 实例。
 
@@ -92,7 +92,7 @@ Dufs 模式的输入是 Dufs 0.46.0 原生 argv，放在 `run` 的 `--` 之后�
 
 ## 验收标准
 
-- 固定 Dufs 0.46.0 的归档与可执行文件摘要均验证通过。
+- 已有 Dufs 通过最低版本和 CLI 检查，或 Hub 安装的 Dufs 0.46.0 通过归档与可执行文件摘要校验。
 - `run` 使用参数数组和 `shell=False`，`--` 后的参数逐项原样传给固定可执行文件。
 - Dufs 的配置、认证、TLS、读写、删除、搜索、归档、哈希、CORS 和渲染参数未被适配层裁剪。
 - 基础模式准确执行当前 Python 的 `http.server`，且报告其只读、无认证和非生产限制。

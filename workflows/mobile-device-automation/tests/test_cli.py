@@ -360,7 +360,8 @@ def test_doctor_accepts_all_modes(
         def devices(self):
             return (AndroidDevice("one", "One", "physical", None, VIEWPORT),)
 
-    monkeypatch.setattr(cli, "_make_agent_runtime", Runtime)
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(cli, "AgentDeviceRuntime", lambda _executable: Runtime())
     assert cli.main(["doctor", "--mode", mode]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ready"
@@ -390,12 +391,48 @@ def test_doctor_uses_pinyin_fallback_when_ime_helper_is_unavailable(
         def devices(self):
             return (AndroidDevice("one", "One", "physical", None, VIEWPORT),)
 
-    monkeypatch.setattr(cli, "_make_agent_runtime", Runtime)
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(cli, "AgentDeviceRuntime", lambda _executable: Runtime())
     assert cli.main(["doctor", "--mode", "full"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ready"
     assert result["ime_helper"]["status"] == helper_status
     assert result["text_input_mode"] == "pinyin-fallback"
+
+
+@pytest.mark.parametrize("path_compatible", [True, False])
+def test_doctor_and_execution_select_the_same_agent_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, path_compatible: bool
+) -> None:
+    existing = (tmp_path / "user" / "agent-device").resolve()
+    managed = (tmp_path / "hub" / "agent-device").resolve()
+    expected = existing if path_compatible else managed
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: str(existing))
+    monkeypatch.setattr(cli, "agent_device_executable", lambda _root: managed)
+    monkeypatch.setattr(cli, "_node_version", lambda: "22.12.0")
+    monkeypatch.setattr(cli, "_airtest_ready", lambda: False)
+    monkeypatch.setattr(cli, "_ime_helper_status", lambda _serial: {"status": "missing"})
+
+    def probe(executable):
+        if executable == existing:
+            status = "ready" if path_compatible else "incompatible-contract"
+            return AgentDeviceProbe(status, "0.22.0", executable)
+        return AgentDeviceProbe("ready", "0.21.19", executable)
+
+    class Runtime:
+        def __init__(self, executable):
+            assert executable == expected
+
+        def devices(self):
+            return (AndroidDevice("one", "One", "physical", None, VIEWPORT),)
+
+    monkeypatch.setattr(cli, "probe_agent_device", probe)
+    monkeypatch.setattr(cli, "AgentDeviceRuntime", Runtime)
+    assert cli.main(["doctor", "--mode", "explore"]) == 0
+    assert json.loads(capsys.readouterr().out)["agent_device_source"] == (
+        "path" if path_compatible else "managed"
+    )
+    assert cli.main(["devices"]) == 0
 
 
 def test_completed_replay_failure_maps_to_exit_one(

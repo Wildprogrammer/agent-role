@@ -21,6 +21,7 @@ from typing import Protocol
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+from packaging.version import Version
 
 from .assets import (
     DUFS_VERSION,
@@ -39,6 +40,8 @@ _VERSION_PATTERN = re.compile(
     r"(?![A-Za-z0-9_.-])",
     re.IGNORECASE,
 )
+MINIMUM_DUFS_VERSION = Version("0.46.0")
+_REQUIRED_DUFS_OPTIONS = frozenset({"bind", "port", "auth", "config"})
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -69,8 +72,8 @@ class RuntimeInspection:
     executable: str
     version: str | None
     sha256: str | None
-    expected_sha256: str
-    asset_url: str
+    expected_sha256: str | None
+    asset_url: str | None
 
     def to_mapping(self) -> dict[str, object]:
         return {
@@ -188,6 +191,39 @@ def parse_exact_dufs_version(result: RunnerResult) -> str | None:
     if len(matches) != 1:
         return None
     return matches[0]
+
+
+def inspect_existing_runtime(
+    executable: Path, *, runner: Runner | None = None
+) -> RuntimeInspection:
+    """Probe an existing Dufs executable without using the install manifest."""
+    active_runner = runner or SubprocessVersionRunner()
+    if not executable.is_file():
+        return RuntimeInspection("needs_dependency", str(executable), None, None, None, None)
+    if os.name == "nt" and executable.suffix.lower() != ".exe":
+        return RuntimeInspection("not_ready", str(executable), None, None, None, None)
+
+    status = "not_ready"
+    version = None
+    try:
+        result = active_runner.run(
+            (str(executable), "--version"),
+            timeout=_VERSION_TIMEOUT,
+            output_limit=_VERSION_OUTPUT_LIMIT,
+        )
+        version = parse_exact_dufs_version(result)
+        if version is not None and Version(version) >= MINIMUM_DUFS_VERSION:
+            help_result = active_runner.run(
+                (str(executable), "--help"),
+                timeout=_VERSION_TIMEOUT,
+                output_limit=_VERSION_OUTPUT_LIMIT,
+            )
+            options = re.findall(r"--([\w-]+)", help_result.stdout)
+            if help_result.returncode == 0 and _REQUIRED_DUFS_OPTIONS.issubset(options):
+                status = "ready"
+    except (OSError, ValueError):
+        pass
+    return RuntimeInspection(status, str(executable), version, None, None, None)
 
 
 def inspect_runtime(

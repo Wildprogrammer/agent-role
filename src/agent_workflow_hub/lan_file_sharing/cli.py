@@ -1,4 +1,4 @@
-"""Thin CLI adapter for the pinned Dufs executable."""
+"""Thin CLI adapter for Dufs and the sharing fallbacks."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from pathlib import Path
 from .assets import AssetManifestError, DufsAsset, load_asset_manifest, select_asset
 from .runtime import (
     RuntimeInstallError,
+    inspect_existing_runtime,
     inspect_runtime,
     install_runtime,
     installation_candidate,
+    runtime_path,
 )
 
 
@@ -78,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lan-file-sharing",
         description=(
-            "Run pinned Dufs, a limited Python http.server fallback, or an "
+            "Run Dufs, a limited Python http.server fallback, or an "
             "optional user-managed ngrok tunnel."
         ),
     )
@@ -86,9 +88,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = commands.add_parser(
         "doctor",
-        help="inspect the pinned runtime without changing the host",
+        help="inspect Dufs without changing the host",
     )
     _add_hub_root(doctor)
+    doctor.add_argument("--dufs-path", type=_absolute_path, help="explicit existing Dufs executable")
 
     install = commands.add_parser(
         "install",
@@ -102,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="run Dufs in the foreground with native arguments after --",
     )
     _add_hub_root(run)
+    run.add_argument("--dufs-path", type=_absolute_path, help="explicit existing Dufs executable")
     run.add_argument(
         "dufs_args",
         nargs=argparse.REMAINDER,
@@ -232,28 +236,10 @@ def main(
                 process_runner=process_runner,
             )
 
-        asset = _asset(
-            arguments.hub_root,
-            system=selected_system,
-            machine=selected_machine,
-        )
-        if arguments.command == "doctor":
-            inspection = inspect_runtime(arguments.hub_root, asset)
-            _write_json(
-                {
-                    "status": inspection.status,
-                    "runtime": inspection.to_mapping(),
-                    "installation": installation_candidate(
-                        arguments.hub_root,
-                        system=selected_system,
-                        machine=selected_machine,
-                    ),
-                },
-                stream=sys.stdout,
-            )
-            return 0
-
         if arguments.command == "install":
+            asset = _asset(
+                arguments.hub_root, system=selected_system, machine=selected_machine
+            )
             inspection = install_runtime(
                 arguments.hub_root,
                 asset,
@@ -265,11 +251,57 @@ def main(
             )
             return 0
 
-        inspection = inspect_runtime(arguments.hub_root, asset)
+        explicit = arguments.dufs_path
+        discovered = explicit or which("dufs")
+        existing = None
+        managed_root = (
+            arguments.hub_root / "workspace" / "shared" / "runtimes" / "dufs"
+        )
+        if discovered:
+            candidate = Path(discovered).absolute()
+            executable = candidate.resolve()
+            is_managed = candidate.is_relative_to(managed_root) or executable.is_relative_to(
+                managed_root.resolve()
+            )
+            if not is_managed:
+                existing = inspect_existing_runtime(executable)
+
+        if existing is not None and (explicit or existing.status == "ready"):
+            inspection = existing
+            source = "explicit" if explicit else "path"
+        else:
+            asset = _asset(
+                arguments.hub_root, system=selected_system, machine=selected_machine
+            )
+            if explicit and executable != runtime_path(arguments.hub_root, asset).resolve():
+                raise DufsCliError(
+                    "runtime_error",
+                    "--dufs-path does not match the Hub-managed Dufs for this platform",
+                )
+            inspection = inspect_runtime(arguments.hub_root, asset)
+            source = "managed"
+
+        if arguments.command == "doctor":
+            report = {
+                "status": inspection.status,
+                "source": source,
+                "runtime": inspection.to_mapping(),
+                "installation": (
+                    installation_candidate(
+                        arguments.hub_root, system=selected_system, machine=selected_machine
+                    )
+                    if source == "managed" else None
+                ),
+            }
+            if existing is not None and source == "managed":
+                report["existing_runtime"] = existing.to_mapping()
+            _write_json(report, stream=sys.stdout)
+            return 0
+
         if inspection.status != "ready":
             raise DufsCliError(
                 "needs_dependency",
-                "pinned Dufs 0.46.0 is not ready; run doctor and install first",
+                "Dufs is not ready; run doctor to check the version, CLI options, or managed installation",
             )
         native = _native_args(arguments.dufs_args)
         return _process_exit_code(

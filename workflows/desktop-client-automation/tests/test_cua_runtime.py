@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_workflow_hub.desktop_client_automation.cua_runtime import probe_cua_driver
 
 
@@ -39,7 +41,7 @@ def test_probe_reports_missing_without_running_a_command() -> None:
     assert called is False
 
 
-def test_probe_requires_the_pinned_version(tmp_path: Path) -> None:
+def test_probe_requires_the_minimum_version(tmp_path: Path) -> None:
     executable = str((tmp_path / "cua-driver.exe").resolve())
 
     def runner(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -65,7 +67,8 @@ def test_probe_rejects_a_version_with_a_build_suffix(tmp_path: Path) -> None:
     assert result["health"] is None
 
 
-def test_probe_accepts_ok_health_report(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["0.23.2", "0.24.0"])
+def test_probe_accepts_ok_health_report(tmp_path: Path, version: str) -> None:
     executable = str((tmp_path / "cua-driver.exe").resolve())
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
@@ -74,14 +77,14 @@ def test_probe_accepts_ok_health_report(tmp_path: Path) -> None:
     ) -> subprocess.CompletedProcess[str]:
         calls.append((args, kwargs))
         if args[-1] == "--version":
-            return _completed(args, "cua-driver 0.23.2\n")
+            return _completed(args, f"cua-driver {version}\n")
         return _completed(
             args,
             json.dumps(
                 {
                     "schema_version": "1",
                     "platform": "win32",
-                    "driver_version": "0.23.2",
+                    "driver_version": version,
                     "overall": "ok",
                     "checks": [],
                 }
@@ -92,6 +95,7 @@ def test_probe_accepts_ok_health_report(tmp_path: Path) -> None:
 
     assert result["status"] == "ready"
     assert result["health"]["overall"] == "ok"
+    assert result["health"]["driver_version"] == version
     assert [call[0] for call in calls] == [
         [executable, "--version"],
         [
@@ -105,6 +109,25 @@ def test_probe_accepts_ok_health_report(tmp_path: Path) -> None:
     ]
     assert all(call[1]["shell"] is False for call in calls)
     assert all(call[1]["timeout"] == 15 for call in calls)
+
+
+def test_probe_rejects_health_report_from_a_different_version(tmp_path: Path) -> None:
+    def runner(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[-1] == "--version":
+            return _completed(args, "cua-driver 0.24.0\n")
+        return _completed(args, json.dumps({
+            "schema_version": "1",
+            "platform": "win32",
+            "driver_version": "0.23.2",
+            "overall": "ok",
+            "checks": [],
+        }))
+
+    result = probe_cua_driver(
+        which=lambda _: str(tmp_path / "cua-driver.exe"), runner=runner
+    )
+    assert result["status"] == "invalid-response"
+    assert result["health"] is None
 
 
 def test_probe_preserves_degraded_health_status(tmp_path: Path) -> None:

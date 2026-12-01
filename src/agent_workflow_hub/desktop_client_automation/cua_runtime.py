@@ -10,9 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from packaging.version import Version
 
-PINNED_CUA_VERSION = "0.23.2"
-VERSION_PATTERN = re.compile(r"(?:cua-driver\s+)?(?P<version>\d+\.\d+\.\d+)")
+
+MINIMUM_CUA_VERSION = Version("0.23.2")
+VERSION_PATTERN = re.compile(r"(?:cua-driver\s+)?(?P<version>[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})")
 MAX_PROBE_OUTPUT_BYTES = 64 * 1024
 MAX_HEALTH_CHECKS = 64
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -119,7 +121,7 @@ def _run(
     )
 
 
-def _sanitize_health(value: Any) -> dict[str, Any] | None:
+def _sanitize_health(value: Any, *, version: str) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     if value.get("schema_version") != "1":
@@ -130,7 +132,7 @@ def _sanitize_health(value: Any) -> dict[str, Any] | None:
     checks = value.get("checks")
     if platform_name not in {"darwin", "win32", "linux"}:
         return None
-    if driver_version != PINNED_CUA_VERSION:
+    if driver_version != version:
         return None
     if overall not in {"ok", "degraded", "failed"}:
         return None
@@ -209,7 +211,7 @@ def probe_cua_driver(
         )
     match = VERSION_PATTERN.fullmatch(version_call.stdout.strip())
     version = match.group("version") if match else None
-    if version != PINNED_CUA_VERSION:
+    if version is None or Version(version) < MINIMUM_CUA_VERSION:
         return _result(
             "incompatible-version",
             path=executable,
@@ -271,7 +273,7 @@ def probe_cua_driver(
             health=None,
             error="invalid-health-json",
         )
-    health = _sanitize_health(raw_health)
+    health = _sanitize_health(raw_health, version=version)
     if health is None:
         return _result(
             "invalid-response",
