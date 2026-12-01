@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import ipaddress
 import json
@@ -56,6 +56,19 @@ class EmbeddingConfig:
 
 
 @dataclass(frozen=True, kw_only=True)
+class WikiConfig:
+    provider: Literal["karpathy-llm-wiki"]
+    source_id: str
+    workspace: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class CodeGraphConfig:
+    provider: Literal["codegraphcontext"]
+    mode: Literal["off", "auto", "on"]
+
+
+@dataclass(frozen=True, kw_only=True)
 class AgentConfig:
     schema_version: str
     agent_id: str
@@ -66,6 +79,13 @@ class AgentConfig:
     sources: tuple[KnowledgeSource, ...]
     supplemental_skills: tuple[SupplementalSkill, ...]
     embedding: EmbeddingConfig
+    wiki: WikiConfig | None = None
+    code_graph: CodeGraphConfig = field(
+        default_factory=lambda: CodeGraphConfig(
+            provider="codegraphcontext",
+            mode="off",
+        )
+    )
 
 
 def canonical_json_sha256(value: object) -> str:
@@ -93,7 +113,7 @@ def load_agent_config(path: Path) -> AgentConfig:
     if not isinstance(raw, dict):
         raise KnowledgeSupportContractError("agent config must be a JSON object")
     _reject_forbidden_keys(raw)
-    _require_keys(
+    _require_allowed_keys(
         raw,
         {
             "schema_version",
@@ -105,6 +125,10 @@ def load_agent_config(path: Path) -> AgentConfig:
             "sources",
             "supplemental_skills",
             "embedding",
+        },
+        {
+            "wiki",
+            "code_graph",
         },
         "agent config",
     )
@@ -129,6 +153,10 @@ def load_agent_config(path: Path) -> AgentConfig:
     if len(source_ids) != len(set(source_ids)):
         raise KnowledgeSupportContractError("duplicate source id")
 
+    wiki = _parse_wiki(raw["wiki"]) if "wiki" in raw else None
+    if wiki is not None and wiki.source_id in set(source_ids):
+        raise KnowledgeSupportContractError("wiki source id conflicts with source id")
+
     skills_raw = raw["supplemental_skills"]
     if not isinstance(skills_raw, list):
         raise KnowledgeSupportContractError("supplemental_skills must be an array")
@@ -138,6 +166,11 @@ def load_agent_config(path: Path) -> AgentConfig:
         raise KnowledgeSupportContractError("duplicate supplemental skill")
 
     embedding = _parse_embedding(raw["embedding"])
+    code_graph = (
+        _parse_code_graph(raw["code_graph"])
+        if "code_graph" in raw
+        else CodeGraphConfig(provider="codegraphcontext", mode="off")
+    )
     return AgentConfig(
         schema_version="1.0",
         agent_id=agent_id,
@@ -148,6 +181,8 @@ def load_agent_config(path: Path) -> AgentConfig:
         sources=sources,
         supplemental_skills=supplemental_skills,
         embedding=embedding,
+        wiki=wiki,
+        code_graph=code_graph,
     )
 
 
@@ -225,6 +260,37 @@ def _parse_embedding(value: object) -> EmbeddingConfig:
     )
 
 
+def _parse_wiki(value: object) -> WikiConfig:
+    if not isinstance(value, dict):
+        raise KnowledgeSupportContractError("wiki must be an object")
+    _require_keys(value, {"provider", "source_id", "workspace"}, "wiki")
+    if value["provider"] != "karpathy-llm-wiki":
+        raise KnowledgeSupportContractError(
+            "wiki provider must be karpathy-llm-wiki"
+        )
+    return WikiConfig(
+        provider="karpathy-llm-wiki",
+        source_id=_identifier(value["source_id"], "wiki source id"),
+        workspace=_absolute_path(value["workspace"], "wiki workspace"),
+    )
+
+
+def _parse_code_graph(value: object) -> CodeGraphConfig:
+    if not isinstance(value, dict):
+        raise KnowledgeSupportContractError("code_graph must be an object")
+    _require_keys(value, {"provider", "mode"}, "code_graph")
+    if value["provider"] != "codegraphcontext":
+        raise KnowledgeSupportContractError(
+            "code_graph provider must be codegraphcontext"
+        )
+    mode = value["mode"]
+    if mode not in {"off", "auto", "on"}:
+        raise KnowledgeSupportContractError(
+            "code_graph mode must be off, auto, or on"
+        )
+    return CodeGraphConfig(provider="codegraphcontext", mode=mode)
+
+
 def _reject_forbidden_keys(value: object) -> None:
     if isinstance(value, Mapping):
         for key, child in value.items():
@@ -243,6 +309,21 @@ def _require_keys(value: Mapping[str, object], expected: set[str], label: str) -
     if actual != expected:
         unknown = sorted(actual - expected)
         missing = sorted(expected - actual)
+        raise KnowledgeSupportContractError(
+            f"{label} fields mismatch; unknown={unknown}, missing={missing}"
+        )
+
+
+def _require_allowed_keys(
+    value: Mapping[str, object],
+    required: set[str],
+    optional: set[str],
+    label: str,
+) -> None:
+    actual = set(value)
+    unknown = sorted(actual - required - optional)
+    missing = sorted(required - actual)
+    if unknown or missing:
         raise KnowledgeSupportContractError(
             f"{label} fields mismatch; unknown={unknown}, missing={missing}"
         )

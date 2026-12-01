@@ -49,6 +49,15 @@ def valid_config(tmp_path: Path) -> dict[str, object]:
             "model": "qwen3-embedding:0.6b",
             "fallback": "fts",
         },
+        "wiki": {
+            "provider": "karpathy-llm-wiki",
+            "source_id": "compiled-wiki",
+            "workspace": str((tmp_path / "wiki-workspace").resolve()),
+        },
+        "code_graph": {
+            "provider": "codegraphcontext",
+            "mode": "auto",
+        },
     }
 
 
@@ -68,6 +77,9 @@ def test_load_agent_config_and_fixed_database_path(tmp_path: Path) -> None:
         "source-code",
     )
     assert config.embedding.model == "qwen3-embedding:0.6b"
+    assert config.wiki is not None
+    assert config.wiki.provider == "karpathy-llm-wiki"
+    assert config.code_graph.mode == "auto"
     assert database_path(config) == (
         tmp_path / "runtime" / "knowledge-support" / "lancedb"
     ).resolve()
@@ -89,6 +101,10 @@ def test_load_agent_config_and_fixed_database_path(tmp_path: Path) -> None:
         ),
         lambda value: value["sources"][2].update({"repository": "repo"}),
         lambda value: value["sources"][0].update({"type": "wiki"}),
+        lambda value: value["wiki"].update({"provider": "another-wiki"}),
+        lambda value: value["wiki"].update({"workspace": "relative/wiki"}),
+        lambda value: value["code_graph"].update({"mode": "always"}),
+        lambda value: value["code_graph"].update({"provider": "graphify"}),
     ),
 )
 def test_config_rejects_unsafe_or_unknown_values(tmp_path: Path, mutation) -> None:
@@ -117,6 +133,30 @@ def test_config_rejects_noncanonical_embedding_contract(tmp_path: Path) -> None:
         value["embedding"][key] = invalid
         with pytest.raises(KnowledgeSupportContractError):
             load_agent_config(write_config(tmp_path, value))
+
+
+def test_optional_providers_default_to_lightweight_disabled_state(
+    tmp_path: Path,
+) -> None:
+    value = valid_config(tmp_path)
+    value.pop("wiki")
+    value.pop("code_graph")
+
+    config = load_agent_config(write_config(tmp_path, value))
+
+    assert config.wiki is None
+    assert config.code_graph.provider == "codegraphcontext"
+    assert config.code_graph.mode == "off"
+
+
+def test_wiki_source_id_cannot_shadow_an_authoritative_source(
+    tmp_path: Path,
+) -> None:
+    value = valid_config(tmp_path)
+    value["wiki"]["source_id"] = "product-docs"
+
+    with pytest.raises(KnowledgeSupportContractError, match="conflicts"):
+        load_agent_config(write_config(tmp_path, value))
 
 
 def test_canonical_hash_is_order_independent() -> None:

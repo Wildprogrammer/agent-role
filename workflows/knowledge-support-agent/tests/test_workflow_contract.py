@@ -15,7 +15,7 @@ def test_knowledge_support_agent_contract_is_minimal_and_portable() -> None:
     contract = validate_skill(SKILL, frontmatter, body)
 
     assert contract.name == "knowledge-support-agent"
-    assert frontmatter["metadata"]["workflow-version"] == "0.1.0"
+    assert frontmatter["metadata"]["workflow-version"] == "0.2.1"
     assert json.loads(frontmatter["metadata"]["required-capabilities"]) == [
         "python.lancedb"
     ]
@@ -66,6 +66,12 @@ def test_skill_teaches_only_confirmed_behavior_and_ownership_boundaries() -> Non
         "information-collection",
         "用户指定且当前可用的宿主部署能力",
         "仅调用配置中显式选择的补充工作流",
+        "karpathy-llm-wiki",
+        "knowledge_kind=wiki",
+        "CodeGraphContext 默认关闭",
+        "Wiki 只用于导航、归纳和互链",
+        "不建立 Ontology",
+        "不得同时启用 CodeGraphContext 与 Graphify",
     ):
         assert required in normalized
     assert "confirm_writes" not in body
@@ -79,6 +85,28 @@ def test_workflow_adds_no_duplicate_dependency_or_rule_manifest() -> None:
     assert not (workflow / "dependencies.yaml").exists()
     assert not (workflow / "rule.md").exists()
     assert not (workflow / "AGENTS.md").exists()
+
+
+def test_skill_has_quality_preserving_query_ready_fast_path() -> None:
+    body = SKILL.read_text(encoding="utf-8")
+    normalized = " ".join(body.split())
+
+    for required in (
+        "查询就绪快速路径（不降低证据质量）",
+        "普通查询不得在 `query` 前再次显式运行 `build`",
+        '`{"text":"<用户问题>"}`',
+        "证据充分停止条件",
+        "每项实质结论",
+        "来源路径和版本/Commit",
+        "`stale=false`",
+        "没有未解释冲突",
+        "不再执行同义二次查询、全库 grep",
+        "一次定点 `git-operations show-file`",
+    ):
+        assert required in normalized
+
+    assert "不以减少工具调用为由降低质量" in normalized
+    assert "`stale=true` 时不得把旧证据表述成当前事实" in normalized
 
 
 def test_lancedb_capability_has_a_read_only_hub_detector() -> None:

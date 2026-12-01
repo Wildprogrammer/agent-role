@@ -6,8 +6,10 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 from typing import Literal, Mapping, Protocol, Sequence
+from urllib.parse import unquote, urlsplit
 
 from agent_workflow_hub.git_operations import (
     committed_blob_argv,
@@ -92,6 +94,18 @@ class BuildResult:
     degraded: bool
     materialization_sources: tuple[str, ...] = ()
     error: str | None = None
+    wiki_status: Literal["not_configured", "needs_ingest", "ready"] = (
+        "not_configured"
+    )
+
+
+_MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+_STRUCTURAL_CODE_QUERY = re.compile(
+    r"(?i)(?:\b(?:call(?:er|ee)?s?|call\s+chain|inherit(?:ance|s|ed)?|"
+    r"implement(?:s|ed|ation)?|depend(?:s|ency|encies)?|impact\s+analysis|"
+    r"references?\s+to|imports?)\b|调用链|谁调用|被谁调用|继承(?:关系)?|"
+    r"依赖(?:链|关系)?|影响范围|引用关系|导入关系)"
+)
 
 
 class KnowledgeSupportService:
@@ -115,6 +129,8 @@ class KnowledgeSupportService:
             "database": str(self._store.database_dir),
             "source_state": list(self._store.source_state()),
             "tables": list(self._store.table_names()),
+            "wiki": self._wiki_runtime_status(),
+            "code_graph": self._code_graph_status(),
         }
 
     def build(self) -> BuildResult:
@@ -150,9 +166,11 @@ class KnowledgeSupportService:
             query_vector=query_vector,
             embedding_error=embedding_error,
         )
+        evidence_rows = list(result.evidence)
         summary_requests = []
         verification_candidates = []
-        for evidence in result.evidence:
+        wiki_verification_candidates = []
+        for evidence in evidence_rows:
             provenance = evidence["provenance"]
             if evidence["source_kind"] == "code-fact":
                 verification_candidates.append(
@@ -172,14 +190,26 @@ class KnowledgeSupportService:
                             "signature": provenance.get("signature"),
                         }
                     )
+            if evidence.get("knowledge_kind") == "wiki":
+                wiki_verification_candidates.append(
+                    {
+                        "path": evidence["source_path"],
+                        "revision": evidence.get("revision"),
+                        "generated_by": evidence.get("generated_by"),
+                        "source_refs": list(evidence.get("source_refs", ())),
+                    }
+                )
         return {
             "status": "ok",
             "mode": result.mode,
             "stale": stale,
             "degraded_reason": result.degraded_reason,
-            "evidence": list(result.evidence),
+            "evidence": evidence_rows,
             "verification_candidates": verification_candidates,
+            "wiki_verification_candidates": wiki_verification_candidates,
             "summary_requests": summary_requests,
+            "wiki": self._wiki_runtime_status(),
+            "code_graph_request": self._code_graph_request(text),
             "supplemental_skills": [
                 skill.name for skill in self._config.supplemental_skills
             ],
@@ -198,8 +228,11 @@ class KnowledgeSupportService:
         old_state_rows = [dict(row) for row in self._store.source_state()]
         old_state = {str(row["source_id"]): row for row in old_state_rows}
         old_rows = [dict(row) for row in self._store.knowledge_rows()]
+        wiki_status: Literal["not_configured", "needs_ingest", "ready"] = (
+            "not_configured"
+        )
         try:
-            snapshots, missing = self._snapshots()
+            snapshots, missing, wiki_status = self._snapshots()
             versions = {source_id: snapshot["version"] for source_id, snapshot in snapshots.items()}
             if missing:
                 return BuildResult(
@@ -209,6 +242,7 @@ class KnowledgeSupportService:
                     skipped_files=0,
                     degraded=False,
                     materialization_sources=tuple(missing),
+                    wiki_status=wiki_status,
                 )
             if (
                 not enrichment
@@ -227,6 +261,7 @@ class KnowledgeSupportService:
                     indexed_chunks=len(old_rows),
                     skipped_files=0,
                     degraded=False,
+                    wiki_status=wiki_status,
                 )
             chunks: list[KnowledgeChunk] = []
             vectors: dict[str, Sequence[float]] = {}
@@ -279,6 +314,34 @@ class KnowledgeSupportService:
                             "source_id": source.source_id,
                             "version": snapshot["version"],
                             "manifest_json": "{}",
+                        }
+                    )
+            wiki = self._config.wiki
+            if wiki is not None and wiki.source_id in snapshots:
+                snapshot = snapshots[wiki.source_id]
+                previous = old_state.get(wiki.source_id)
+                source_rows = [
+                    row
+                    for row in old_rows
+                    if row.get("source_id") == wiki.source_id
+                ]
+                if previous and str(previous["version"]) == snapshot["version"]:
+                    chunks.extend(_row_to_chunk(row) for row in source_rows)
+                    _carry_vectors(source_rows, vectors)
+                    state_rows.append(previous)
+                else:
+                    produced, reused_vectors, manifest = self._build_wiki_source(
+                        snapshot,
+                        previous,
+                        source_rows,
+                    )
+                    chunks.extend(produced)
+                    vectors.update(reused_vectors)
+                    state_rows.append(
+                        {
+                            "source_id": wiki.source_id,
+                            "version": snapshot["version"],
+                            "manifest_json": json.dumps(manifest, sort_keys=True),
                         }
                     )
             replacement_keys = {
@@ -336,6 +399,7 @@ class KnowledgeSupportService:
                 indexed_chunks=len(chunks),
                 skipped_files=skipped,
                 degraded=degraded,
+                wiki_status=wiki_status,
             )
         except Exception as exc:
             return BuildResult(
@@ -348,6 +412,7 @@ class KnowledgeSupportService:
                 skipped_files=0,
                 degraded=False,
                 error=str(exc),
+                wiki_status=wiki_status,
             )
 
     def _snapshots(self):
@@ -374,7 +439,14 @@ class KnowledgeSupportService:
                     "version": hashlib.sha256(content).hexdigest(),
                     "content": content,
                 }
-        return snapshots, missing
+        wiki_status: Literal["not_configured", "needs_ingest", "ready"] = (
+            "not_configured"
+        )
+        if self._config.wiki is not None:
+            wiki_snapshot, wiki_status = self._wiki_snapshot()
+            if wiki_snapshot is not None:
+                snapshots[self._config.wiki.source_id] = wiki_snapshot
+        return snapshots, missing, wiki_status
 
     def _current_versions(self) -> dict[str, str]:
         versions: dict[str, str] = {}
@@ -389,7 +461,52 @@ class KnowledgeSupportService:
             versions[source.source_id] = hashlib.sha256(
                 source.path.read_bytes()
             ).hexdigest()
+        if self._config.wiki is not None:
+            wiki_snapshot, _ = self._wiki_snapshot()
+            if wiki_snapshot is not None:
+                versions[self._config.wiki.source_id] = str(wiki_snapshot["version"])
         return versions
+
+    def _wiki_snapshot(self):
+        wiki = self._config.wiki
+        if wiki is None:
+            return None, "not_configured"
+        wiki_root = (wiki.workspace / "wiki").resolve()
+        if not wiki_root.is_dir():
+            return None, "needs_ingest"
+        files: list[dict[str, object]] = []
+        manifest: dict[str, str] = {}
+        for path in sorted(wiki_root.rglob("*"), key=lambda item: item.as_posix()):
+            if (
+                not path.is_file()
+                or path.is_symlink()
+                or path.suffix.casefold() not in {".md", ".markdown"}
+                or path.name.casefold() in {"index.md", "log.md"}
+            ):
+                continue
+            resolved = path.resolve()
+            try:
+                relative = resolved.relative_to(wiki.workspace.resolve()).as_posix()
+            except ValueError:
+                continue
+            content = resolved.read_bytes()
+            revision = hashlib.sha256(content).hexdigest()
+            manifest[relative] = revision
+            files.append(
+                {
+                    "path": resolved,
+                    "source_path": relative,
+                    "content": content,
+                    "revision": revision,
+                }
+            )
+        if not files:
+            return None, "needs_ingest"
+        return {
+            "version": canonical_json_sha256(manifest),
+            "files": tuple(files),
+            "manifest": manifest,
+        }, "ready"
 
     def _build_git_source(self, source, snapshot, previous, old_rows):
         assert source.repository is not None
@@ -464,6 +581,70 @@ class KnowledgeSupportService:
             )
         return tuple(chunks), vectors, manifest, skipped
 
+    def _build_wiki_source(self, snapshot, previous, old_rows):
+        wiki = self._config.wiki
+        assert wiki is not None
+        version = str(snapshot["version"])
+        manifest = dict(snapshot["manifest"])
+        old_manifest = (
+            json.loads(str(previous.get("manifest_json", "{}"))) if previous else {}
+        )
+        chunks: list[KnowledgeChunk] = []
+        vectors: dict[str, Sequence[float]] = {}
+        for entry in snapshot["files"]:
+            source_path = str(entry["source_path"])
+            revision = str(entry["revision"])
+            matching = [
+                row for row in old_rows if row.get("source_path") == source_path
+            ]
+            if old_manifest.get(source_path) == revision and matching:
+                for row in matching:
+                    carried = _row_to_chunk(row)
+                    refreshed = _chunk(
+                        source_id=wiki.source_id,
+                        source_kind="llm-wiki",
+                        source_version=version,
+                        source_path=source_path,
+                        title=carried.title,
+                        section=carried.section,
+                        content=carried.content,
+                        provenance={
+                            **carried.provenance,
+                            "revision": revision,
+                        },
+                        inferred=True,
+                        knowledge_kind="wiki",
+                        generated_by=wiki.provider,
+                        source_refs=carried.source_refs,
+                        revision=revision,
+                    )
+                    chunks.append(refreshed)
+                    raw_vector = str(row.get("vector_json", ""))
+                    if raw_vector:
+                        vectors[refreshed.chunk_id] = json.loads(raw_vector)
+                continue
+            content = bytes(entry["content"])
+            source_refs = _wiki_source_refs(
+                workspace=wiki.workspace,
+                page=Path(entry["path"]),
+                content=content,
+            )
+            chunks.extend(
+                parse_document(
+                    source_id=wiki.source_id,
+                    source_kind="llm-wiki",
+                    source_version=version,
+                    source_path=source_path,
+                    content=content,
+                    knowledge_kind="wiki",
+                    generated_by=wiki.provider,
+                    source_refs=source_refs,
+                    revision=revision,
+                    inferred=True,
+                )
+            )
+        return tuple(chunks), vectors, manifest
+
     def _enrichment_chunk(self, value: Mapping[str, object], versions: Mapping[str, str]):
         required = {"source_id", "path", "symbol", "summary", "commit_sha"}
         if set(value) != required:
@@ -487,7 +668,80 @@ class KnowledgeSupportService:
                 "fact_type": "generated-code-summary",
             },
             inferred=True,
+            knowledge_kind="generated-summary",
+            generated_by="knowledge-support-agent",
+            revision=sha,
         )
+
+    def _wiki_runtime_status(self) -> Mapping[str, object]:
+        wiki = self._config.wiki
+        if wiki is None:
+            return {"status": "not_configured"}
+        _, status = self._wiki_snapshot()
+        return {
+            "status": status,
+            "provider": wiki.provider,
+            "workspace": str(wiki.workspace),
+            "operations": ["ingest", "lint"],
+            "execution": "host_managed_skill",
+        }
+
+    def _code_graph_status(self) -> Mapping[str, object]:
+        return {
+            "provider": self._config.code_graph.provider,
+            "mode": self._config.code_graph.mode,
+            "execution": "host_managed_cli_or_mcp",
+            "fallback": "rag",
+        }
+
+    def _code_graph_request(self, text: str) -> Mapping[str, object]:
+        config = self._config.code_graph
+        repositories = [
+            str(source.repository)
+            for source in self._config.sources
+            if source.source_type == "git"
+            and source.include_code
+            and source.repository is not None
+        ]
+        if config.mode == "off":
+            return {
+                "status": "disabled",
+                "provider": config.provider,
+                "fallback": "rag",
+            }
+        if not repositories:
+            return {
+                "status": "not_requested",
+                "provider": config.provider,
+                "reason": "no_code_sources",
+                "fallback": "rag",
+            }
+        structural = _STRUCTURAL_CODE_QUERY.search(text) is not None
+        if config.mode == "auto" and not structural:
+            return {
+                "status": "not_requested",
+                "provider": config.provider,
+                "reason": "no_structural_code_intent",
+                "fallback": "rag",
+            }
+        if config.mode == "auto":
+            return {
+                "status": "candidate",
+                "provider": config.provider,
+                "reason": "structural_code_intent",
+                "condition": "call_only_if_rag_evidence_cannot_establish_relationship",
+                "repositories": repositories,
+                "execution": "host_managed_cli_or_mcp",
+                "fallback": "rag",
+            }
+        return {
+            "status": "requested",
+            "provider": config.provider,
+            "reason": "forced",
+            "repositories": repositories,
+            "execution": "host_managed_cli_or_mcp",
+            "fallback": "rag",
+        }
 
 
 def _row_to_chunk(row: Mapping[str, object]) -> KnowledgeChunk:
@@ -503,6 +757,13 @@ def _row_to_chunk(row: Mapping[str, object]) -> KnowledgeChunk:
         content_sha256=str(row["content_sha256"]),
         provenance=json.loads(str(row["provenance_json"])),
         inferred=bool(row["inferred"]),
+        knowledge_kind=str(row.get("knowledge_kind", "source")),
+        generated_by=str(row.get("generated_by", "")) or None,
+        source_refs=tuple(
+            str(value)
+            for value in json.loads(str(row.get("source_refs_json", "[]")))
+        ),
+        revision=str(row.get("revision", "")) or None,
     )
 
 
@@ -514,3 +775,36 @@ def _carry_vectors(
         raw = str(row.get("vector_json", ""))
         if raw:
             target[str(row["chunk_id"])] = json.loads(raw)
+
+
+def _wiki_source_refs(
+    *,
+    workspace: Path,
+    page: Path,
+    content: bytes,
+) -> tuple[str, ...]:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return ()
+    workspace_root = workspace.resolve()
+    raw_root = (workspace_root / "raw").resolve()
+    references: list[str] = []
+    seen: set[str] = set()
+    for match in _MARKDOWN_LINK.finditer(text):
+        target = match.group(1).strip()
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1].strip()
+        target = target.split("#", 1)[0].strip()
+        if not target or urlsplit(target).scheme:
+            continue
+        candidate = (page.parent / unquote(target)).resolve()
+        try:
+            candidate.relative_to(raw_root)
+            relative = candidate.relative_to(workspace_root).as_posix()
+        except ValueError:
+            continue
+        if relative not in seen:
+            seen.add(relative)
+            references.append(relative)
+    return tuple(references)

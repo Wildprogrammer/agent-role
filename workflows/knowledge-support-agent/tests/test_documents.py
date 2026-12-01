@@ -90,3 +90,25 @@ def test_missing_docx_or_pdf_dependency_is_explicit(
                 source_path=str(tmp_path / f"sample{suffix}"),
                 content=b"not-a-real-document",
             )
+
+
+def test_derived_wiki_metadata_is_preserved_on_every_chunk() -> None:
+    chunks = parse_document(
+        source_id="compiled-wiki",
+        source_kind="llm-wiki",
+        source_version="wiki-v1",
+        source_path="wiki/product/retries.md",
+        content=b"# Retry\n\nRetries are bounded.\n",
+        knowledge_kind="wiki",
+        generated_by="karpathy-llm-wiki",
+        source_refs=("raw/product/source.md",),
+        revision="page-v1",
+        inferred=True,
+    )
+
+    assert len(chunks) == 1
+    assert chunks[0].knowledge_kind == "wiki"
+    assert chunks[0].generated_by == "karpathy-llm-wiki"
+    assert chunks[0].source_refs == ("raw/product/source.md",)
+    assert chunks[0].revision == "page-v1"
+    assert chunks[0].inferred is True

@@ -5,9 +5,11 @@ from pathlib import Path
 
 from agent_workflow_hub.knowledge_support_agent.contracts import (
     AgentConfig,
+    CodeGraphConfig,
     EmbeddingConfig,
     KnowledgeSource,
     SupplementalSkill,
+    WikiConfig,
 )
 from agent_workflow_hub.knowledge_support_agent.embeddings import EmbeddingUnavailable
 from agent_workflow_hub.knowledge_support_agent.service import (
@@ -56,10 +58,12 @@ class FakeGitReader:
 class FakeEmbedder:
     def __init__(self, *, unavailable: bool = False) -> None:
         self.unavailable = unavailable
+        self.calls: list[tuple[str, ...]] = []
 
     def embed(self, texts):
         if self.unavailable:
             raise EmbeddingUnavailable("ollama unavailable")
+        self.calls.append(tuple(texts))
         return tuple((1.0, float(index + 1)) for index, _ in enumerate(texts))
 
 
@@ -74,7 +78,13 @@ class FailingStateBackend(InMemoryTableBackend):
         super().replace(name, rows)
 
 
-def config(tmp_path: Path, *, collected=False) -> AgentConfig:
+def config(
+    tmp_path: Path,
+    *,
+    collected=False,
+    wiki=False,
+    code_graph_mode="off",
+) -> AgentConfig:
     source = (
         KnowledgeSource(
             source_id="wiki",
@@ -107,6 +117,19 @@ def config(tmp_path: Path, *, collected=False) -> AgentConfig:
             model="qwen3-embedding:0.6b",
             fallback="fts",
         ),
+        wiki=(
+            WikiConfig(
+                provider="karpathy-llm-wiki",
+                source_id="compiled-wiki",
+                workspace=(tmp_path / "wiki-workspace").resolve(),
+            )
+            if wiki
+            else None
+        ),
+        code_graph=CodeGraphConfig(
+            provider="codegraphcontext",
+            mode=code_graph_mode,
+        ),
     )
 
 
@@ -116,9 +139,16 @@ def service(
     *,
     unavailable=False,
     collected=False,
+    wiki=False,
+    code_graph_mode="off",
     backend=None,
 ):
-    cfg = config(tmp_path, collected=collected)
+    cfg = config(
+        tmp_path,
+        collected=collected,
+        wiki=wiki,
+        code_graph_mode=code_graph_mode,
+    )
     target = KnowledgeStore(
         (cfg.workdir / "knowledge-support" / "lancedb").resolve(),
         backend=backend or InMemoryTableBackend(),
@@ -330,3 +360,124 @@ def test_degraded_build_retries_vectors_when_source_is_unchanged(tmp_path: Path)
     assert result.status == "built"
     assert result.degraded is False
     assert all(row["vector_json"] for row in target.knowledge_rows())
+
+
+def test_wiki_pages_are_indexed_as_derived_navigation_not_raw_evidence(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "wiki-workspace"
+    raw = workspace / "raw" / "product"
+    wiki = workspace / "wiki" / "product"
+    raw.mkdir(parents=True)
+    wiki.mkdir(parents=True)
+    (raw / "source.md").write_text("The service retries twice.", encoding="utf-8")
+    (wiki / "retries.md").write_text(
+        "# Retry policy\n\n"
+        "**Raw:** [Source](../../raw/product/source.md)\n\n"
+        "## Behavior\n\nThe service retries twice.\n",
+        encoding="utf-8",
+    )
+    reader = FakeGitReader()
+    subject, target = service(tmp_path, reader, wiki=True)
+
+    build = subject.build()
+    result = subject.query("retries twice")
+
+    assert build.status == "built"
+    assert build.wiki_status == "ready"
+    wiki_rows = [
+        row for row in target.knowledge_rows()
+        if row["source_kind"] == "llm-wiki"
+    ]
+    assert wiki_rows
+    assert all(row["knowledge_kind"] == "wiki" for row in wiki_rows)
+    assert all(row["inferred"] is True for row in wiki_rows)
+    assert all(row["generated_by"] == "karpathy-llm-wiki" for row in wiki_rows)
+    assert result["wiki_verification_candidates"][0]["source_refs"] == [
+        "raw/product/source.md"
+    ]
+
+
+def test_missing_wiki_output_does_not_block_authoritative_rag_build(
+    tmp_path: Path,
+) -> None:
+    reader = FakeGitReader()
+    subject, target = service(tmp_path, reader, wiki=True)
+
+    result = subject.build()
+
+    assert result.status == "built"
+    assert result.wiki_status == "needs_ingest"
+    assert result.source_versions == {"repo": "a" * 40}
+    assert all(row["knowledge_kind"] != "wiki" for row in target.knowledge_rows())
+
+
+def test_wiki_refresh_embeds_only_changed_pages(tmp_path: Path) -> None:
+    workspace = tmp_path / "wiki-workspace" / "wiki"
+    workspace.mkdir(parents=True)
+    first = workspace / "first.md"
+    second = workspace / "second.md"
+    first.write_text("# First\n\nFirst page.\n", encoding="utf-8")
+    second.write_text("# Second\n\nSecond page.\n", encoding="utf-8")
+    reader = FakeGitReader()
+    subject, _ = service(tmp_path, reader, wiki=True)
+    embedder = subject._embedder
+
+    assert subject.build().status == "built"
+    embedder.calls.clear()
+    second.write_text("# Second\n\nSecond page changed.\n", encoding="utf-8")
+
+    result = subject.refresh()
+
+    assert result.status == "built"
+    assert embedder.calls == [("Second page changed.",)]
+
+
+def test_code_graph_auto_requests_only_structural_code_queries(
+    tmp_path: Path,
+) -> None:
+    reader = FakeGitReader()
+    subject, _ = service(tmp_path, reader, code_graph_mode="auto")
+
+    structural = subject.query("谁调用 authenticate，影响范围是什么？")
+    ordinary = subject.query("authenticate 的用途是什么？")
+
+    assert structural["code_graph_request"]["status"] == "candidate"
+    assert structural["code_graph_request"]["provider"] == "codegraphcontext"
+    assert structural["code_graph_request"]["condition"] == (
+        "call_only_if_rag_evidence_cannot_establish_relationship"
+    )
+    assert ordinary["code_graph_request"] == {
+        "status": "not_requested",
+        "provider": "codegraphcontext",
+        "reason": "no_structural_code_intent",
+        "fallback": "rag",
+    }
+
+
+def test_code_graph_is_disabled_by_default(tmp_path: Path) -> None:
+    reader = FakeGitReader()
+    subject, _ = service(tmp_path, reader)
+
+    result = subject.query("调用链")
+
+    assert result["code_graph_request"] == {
+        "status": "disabled",
+        "provider": "codegraphcontext",
+        "fallback": "rag",
+    }
+
+
+def test_code_graph_on_requests_even_without_structural_intent(
+    tmp_path: Path,
+) -> None:
+    reader = FakeGitReader()
+    subject, _ = service(tmp_path, reader, code_graph_mode="on")
+
+    result = subject.query("authenticate 的用途是什么？")
+
+    assert result["code_graph_request"]["status"] == "requested"
+    assert result["code_graph_request"]["reason"] == "forced"
+    assert result["code_graph_request"]["repositories"] == [
+        str((tmp_path / "repo").resolve())
+    ]

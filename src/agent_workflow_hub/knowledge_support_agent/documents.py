@@ -7,7 +7,7 @@ from io import BytesIO
 import hashlib
 from pathlib import PurePosixPath
 import re
-from typing import Mapping
+from typing import Mapping, Sequence
 
 
 class DocumentError(ValueError):
@@ -35,6 +35,10 @@ class KnowledgeChunk:
     content_sha256: str
     provenance: Mapping[str, object]
     inferred: bool
+    knowledge_kind: str = "source"
+    generated_by: str | None = None
+    source_refs: tuple[str, ...] = ()
+    revision: str | None = None
 
 
 _GIT_DOCUMENT_EXTENSIONS = {".md", ".markdown", ".txt"}
@@ -99,6 +103,11 @@ def parse_document(
     source_path: str,
     content: bytes,
     origin_url: str | None = None,
+    knowledge_kind: str = "source",
+    generated_by: str | None = None,
+    source_refs: Sequence[str] = (),
+    revision: str | None = None,
+    inferred: bool = False,
 ) -> tuple[KnowledgeChunk, ...]:
     suffix = PurePosixPath(source_path.replace("\\", "/")).suffix.casefold()
     if suffix in {".md", ".markdown"}:
@@ -130,7 +139,19 @@ def parse_document(
                     title=title,
                     section=section,
                     content=part,
-                    provenance={**provenance, "part": index},
+                    provenance={
+                        **provenance,
+                        "part": index,
+                        "knowledge_kind": knowledge_kind,
+                        "generated_by": generated_by,
+                        "source_refs": list(source_refs),
+                        "revision": revision,
+                    },
+                    inferred=inferred,
+                    knowledge_kind=knowledge_kind,
+                    generated_by=generated_by,
+                    source_refs=tuple(source_refs),
+                    revision=revision,
                 )
             )
     return tuple(chunks)
@@ -178,6 +199,10 @@ def _chunk(
     content: str,
     provenance: Mapping[str, object],
     inferred: bool = False,
+    knowledge_kind: str = "source",
+    generated_by: str | None = None,
+    source_refs: Sequence[str] = (),
+    revision: str | None = None,
 ) -> KnowledgeChunk:
     content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
     identity = "\x00".join(
@@ -195,6 +220,10 @@ def _chunk(
         content_sha256=content_sha256,
         provenance=dict(provenance),
         inferred=inferred,
+        knowledge_kind=knowledge_kind,
+        generated_by=generated_by,
+        source_refs=tuple(source_refs),
+        revision=revision,
     )
 
 

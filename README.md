@@ -66,7 +66,7 @@ agent-role 的 README、工作流说明和相关网页
 | `image-ocr` | 使用本地 OCR 从图片中提取按阅读顺序排列的文本。 | 文档采集、资料数字化 |
 | `information-collection` | 采集、筛选和总结指定网页资料，并按需生成交付文件。 | 调研、知识库建设、需求分析 |
 | `jenkins-operations` | 查询和操作 Jenkins 文件夹、视图、任务、Pipeline 与构建记录。 | 持续集成、自动化测试、发布流程 |
-| `knowledge-support-agent` | 从代码仓库、文档和已采集资料构建可追溯来源的本地知识解答 Agent。 | 内部答疑、产品知识库、研发支持 |
+| `knowledge-support-agent` | 从代码仓库、文档和已采集资料构建可追溯来源的本地知识库，支持全文与向量混合检索。可选接入 LLM Wiki 做知识互链，并用 CodeGraphContext 核实代码结构。 | 内部答疑、产品知识库、研发支持 |
 | `lan-file-sharing` | 使用固定版本 Dufs 在局域网共享文件；简单临时下载可改用 Python `http.server`，经单独确认后也可通过用户自行配置的 ngrok 临时发布。 | 局域网传输、临时文件分发、受控公网分享 |
 | `meeting-notes` | 转写已授权的会议音视频，经人工审核后生成摘要和 Obsidian 会议记录。 | 会议归档、知识沉淀 |
 | `mysql-operations` | 查询或操作用户配置的 MySQL 数据库，并保留数据库自身权限边界。 | 数据核查、业务运维、测试准备 |

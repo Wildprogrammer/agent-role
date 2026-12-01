@@ -218,6 +218,40 @@ def test_legacy_state_filters_out_failed_unactivated_upgrade(tmp_path: Path) -> 
     assert [row["chunk_id"] for row in target.knowledge_rows()] == ["old"]
 
 
+def test_publish_migrates_legacy_rows_before_appending_new_metadata(
+    tmp_path: Path,
+) -> None:
+    backend = InMemoryTableBackend()
+    target = KnowledgeStore(
+        tmp_path / "agent-a" / "knowledge-support" / "lancedb",
+        backend=backend,
+    )
+    original = chunk("old", "旧登录说明", "docs/login.md")
+    target.replace_knowledge([original], vectors={}, generation="g1")
+    legacy = backend.read("knowledge")[0]
+    for key in ("knowledge_kind", "generated_by", "source_refs_json", "revision"):
+        legacy.pop(key)
+    backend.replace("knowledge", [legacy])
+    target.replace_source_state(
+        [{"source_id": "repo", "version": "a" * 40, "manifest_json": "{}"}]
+    )
+
+    target.publish_generation(
+        [chunk("new", "新登录说明", "docs/new-login.md")],
+        vectors={},
+        generation="g2",
+        source_state=[
+            {"source_id": "repo", "version": "b" * 40, "manifest_json": "{}"}
+        ],
+    )
+
+    assert all(
+        {"knowledge_kind", "generated_by", "source_refs_json", "revision"}
+        <= set(row)
+        for row in backend.read("knowledge")
+    )
+
+
 def test_chinese_full_text_and_vector_results_are_rrf_merged(tmp_path: Path) -> None:
     target = store(tmp_path)
     target.replace_knowledge(
@@ -240,6 +274,8 @@ def test_chinese_full_text_and_vector_results_are_rrf_merged(tmp_path: Path) -> 
     assert result.evidence[0]["chunk_id"] == "login"
     assert len({item["chunk_id"] for item in result.evidence}) == len(result.evidence)
     assert result.evidence[0]["provenance"]["commit_sha"] == "a" * 40
+    assert result.evidence[0]["knowledge_kind"] == "source"
+    assert result.evidence[0]["source_refs"] == []
     assert "scores" in result.evidence[0]
 
 

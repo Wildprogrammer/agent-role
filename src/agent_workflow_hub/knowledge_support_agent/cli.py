@@ -7,6 +7,7 @@ from dataclasses import asdict, is_dataclass
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import sys
 from typing import Mapping, Sequence
 
@@ -154,6 +155,15 @@ def _dependency_health(config) -> dict[str, object]:
             "fallback": "fts",
         },
         "actions": [],
+        "wiki": _wiki_health(config),
+        "code_graph": {
+            "provider": config.code_graph.provider,
+            "mode": config.code_graph.mode,
+            "cli_available": bool(
+                shutil.which("codegraphcontext") or shutil.which("cgc")
+            ),
+            "required": False,
+        },
     }
     if not dependencies["lancedb"]:
         result["status"] = "needs_dependency"
@@ -187,6 +197,26 @@ def _dependency_health(config) -> dict[str, object]:
     except (httpx.HTTPError, ValueError, EmbeddingUnavailable):
         result["status"] = "ready_degraded"
     return result
+
+
+def _wiki_health(config) -> dict[str, object]:
+    wiki = config.wiki
+    if wiki is None:
+        return {"status": "not_configured"}
+    wiki_root = (wiki.workspace / "wiki").resolve()
+    ready = wiki_root.is_dir() and any(
+        path.is_file()
+        and not path.is_symlink()
+        and path.suffix.casefold() in {".md", ".markdown"}
+        and path.name.casefold() not in {"index.md", "log.md"}
+        for path in wiki_root.rglob("*")
+    )
+    return {
+        "status": "ready" if ready else "needs_ingest",
+        "provider": wiki.provider,
+        "workspace": str(wiki.workspace),
+        "installation": "host_managed_skill",
+    }
 
 
 def _read_json(path: Path):

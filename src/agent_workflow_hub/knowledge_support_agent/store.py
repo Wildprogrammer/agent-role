@@ -31,8 +31,13 @@ class TableBackend(Protocol):
     def read(self, name: str) -> list[dict[str, object]]: ...
 
     def read_where(
-        self, name: str, column: str, values: Sequence[str]
+        self,
+        name: str,
+        column: str,
+        values: Sequence[str],
     ) -> list[dict[str, object]]: ...
+
+    def columns(self, name: str) -> tuple[str, ...]: ...
 
     def table_names(self) -> tuple[str, ...]: ...
 
@@ -53,14 +58,30 @@ class InMemoryTableBackend:
         return [dict(row) for row in self._tables.get(name, ())]
 
     def read_where(
-        self, name: str, column: str, values: Sequence[str]
+        self,
+        name: str,
+        column: str,
+        values: Sequence[str],
     ) -> list[dict[str, object]]:
-        expected = set(values)
+        expected = {str(value) for value in values}
+        if not expected:
+            return []
         return [
             dict(row)
             for row in self._tables.get(name, ())
             if str(row.get(column, "")) in expected
         ]
+
+    def columns(self, name: str) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                {
+                    str(column)
+                    for row in self._tables.get(name, ())
+                    for column in row
+                }
+            )
+        )
 
     def table_names(self) -> tuple[str, ...]:
         return tuple(sorted(self._tables))
@@ -106,9 +127,13 @@ class _LanceTableBackend:
         return [dict(row) for row in table.to_arrow().to_pylist()]
 
     def read_where(
-        self, name: str, column: str, values: Sequence[str]
+        self,
+        name: str,
+        column: str,
+        values: Sequence[str],
     ) -> list[dict[str, object]]:
-        if not values:
+        expected = tuple(dict.fromkeys(str(value) for value in values))
+        if not expected:
             return []
         if column not in {"generation", "source_kind"}:
             raise ValueError("unsupported knowledge filter column")
@@ -119,9 +144,25 @@ class _LanceTableBackend:
             return []
         predicate = " OR ".join(
             f"{column} = '{value.replace(chr(39), chr(39) * 2)}'"
-            for value in dict.fromkeys(values)
+            for value in expected
         )
-        return table.search().where(predicate).limit(None).to_arrow().to_pylist()
+        return [
+            dict(row)
+            for row in (
+                table.search()
+                .where(predicate)
+                .limit(None)
+                .to_arrow()
+                .to_pylist()
+            )
+        ]
+
+    def columns(self, name: str) -> tuple[str, ...]:
+        try:
+            table = self._database.open_table(name)
+        except Exception:
+            return ()
+        return tuple(str(column) for column in table.schema.names)
 
     def table_names(self) -> tuple[str, ...]:
         try:
@@ -186,7 +227,7 @@ class KnowledgeStore:
             for chunk in chunks
         ]
         feedback_rows = [
-            row
+            _normalize_knowledge_row(row)
             for row in self._backend.read("knowledge")
             if row.get("source_kind") == "user-confirmed-experience"
         ]
@@ -205,10 +246,9 @@ class KnowledgeStore:
     ) -> None:
         """Append a complete generation, then atomically make it active.
 
-        The source-state pointer is written after the append.  If it fails, readers
-        continue filtering on the previous generation and the newly appended
-        rows remain inactive recovery data. Only after activation are inactive
-        generations removed from the latest table snapshot.
+        If source-state activation fails, readers keep the previous generation.
+        After activation, inactive generations are removed from the latest table
+        snapshot.
         """
         if not self._backend.read("source_state"):
             self._backend.replace(
@@ -230,9 +270,22 @@ class KnowledgeStore:
             )
             for chunk in chunks
         ]
+        required_columns = set(rows[0]) if rows else set()
+        existing_columns = set(self._backend.columns("knowledge"))
+        if existing_columns and not required_columns <= existing_columns:
+            existing_rows = self._backend.read("knowledge")
+            normalized_existing = [
+                _normalize_knowledge_row(row) for row in existing_rows
+            ]
+            self._backend.replace("knowledge", normalized_existing)
+        existing_generation = self._backend.read_where(
+            "knowledge",
+            "generation",
+            (generation,),
+        )
         existing_keys = {
             (str(row.get("generation", "")), str(row.get("chunk_id", "")))
-            for row in self._backend.read_where("knowledge", "generation", (generation,))
+            for row in existing_generation
         }
         pending = [
             row
@@ -242,9 +295,14 @@ class KnowledgeStore:
         self._backend.append("knowledge", pending)
         active_state = [dict(row, generation=generation) for row in source_state]
         self._backend.replace("source_state", active_state)
-        feedback_rows = self._backend.read_where(
-            "knowledge", "source_kind", ("user-confirmed-experience",)
-        )
+        feedback_rows = [
+            _normalize_knowledge_row(row)
+            for row in self._backend.read_where(
+                "knowledge",
+                "source_kind",
+                ("user-confirmed-experience",),
+            )
+        ]
         self._backend.replace("knowledge", [*rows, *feedback_rows])
 
     def source_state(self) -> tuple[Mapping[str, object], ...]:
@@ -303,6 +361,14 @@ class KnowledgeStore:
                 "section": by_id[identifier]["section"],
                 "content": by_id[identifier]["content"],
                 "inferred": bool(by_id[identifier]["inferred"]),
+                "knowledge_kind": str(
+                    by_id[identifier].get("knowledge_kind", "source")
+                ),
+                "generated_by": by_id[identifier].get("generated_by") or None,
+                "source_refs": json.loads(
+                    str(by_id[identifier].get("source_refs_json", "[]"))
+                ),
+                "revision": by_id[identifier].get("revision") or None,
                 "provenance": json.loads(str(by_id[identifier]["provenance_json"])),
                 "scores": scores[identifier],
             }
@@ -338,12 +404,16 @@ class KnowledgeStore:
         }
         if generations:
             active_rows = self._backend.read_where(
-                "knowledge", "generation", tuple(sorted(generations))
+                "knowledge",
+                "generation",
+                tuple(sorted(generations)),
             )
             active_rows.extend(
                 row
                 for row in self._backend.read_where(
-                    "knowledge", "source_kind", ("user-confirmed-experience",)
+                    "knowledge",
+                    "source_kind",
+                    ("user-confirmed-experience",),
                 )
                 if str(row.get("generation", "")) not in generations
             )
@@ -371,7 +441,9 @@ class KnowledgeStore:
         else:
             # A sentinel-only state means the first generation was never activated.
             active_rows = self._backend.read_where(
-                "knowledge", "source_kind", ("user-confirmed-experience",)
+                "knowledge",
+                "source_kind",
+                ("user-confirmed-experience",),
             )
         active_rows = [
             row
@@ -496,9 +568,33 @@ def _chunk_row(
             sort_keys=True,
         ),
         "inferred": chunk.inferred,
+        "knowledge_kind": chunk.knowledge_kind,
+        "generated_by": chunk.generated_by or "",
+        "source_refs_json": json.dumps(
+            list(chunk.source_refs),
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+        "revision": chunk.revision or "",
         "generation": generation,
         "vector_json": json.dumps(list(vector)) if vector is not None else "",
     }
+
+
+def _normalize_knowledge_row(row: Mapping[str, object]) -> dict[str, object]:
+    normalized = dict(row)
+    source_kind = str(normalized.get("source_kind", ""))
+    if "knowledge_kind" not in normalized:
+        if source_kind == "user-confirmed-experience":
+            normalized["knowledge_kind"] = "confirmed-experience"
+        elif source_kind == "generated-code-summary":
+            normalized["knowledge_kind"] = "generated-summary"
+        else:
+            normalized["knowledge_kind"] = "source"
+    normalized.setdefault("generated_by", "")
+    normalized.setdefault("source_refs_json", "[]")
+    normalized.setdefault("revision", "")
+    return normalized
 
 
 def _experience_search_row(row: Mapping[str, object]) -> dict[str, object]:
@@ -537,6 +633,10 @@ def _experience_search_row(row: Mapping[str, object]) -> dict[str, object]:
             sort_keys=True,
         ),
         "inferred": False,
+        "knowledge_kind": "confirmed-experience",
+        "generated_by": "",
+        "source_refs_json": "[]",
+        "revision": record_id,
         "generation": "feedback",
         "vector_json": "",
     }

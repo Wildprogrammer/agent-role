@@ -84,6 +84,25 @@
         "model": {"const": "qwen3-embedding:0.6b"},
         "fallback": {"const": "fts"}
       }
+    },
+    "wiki": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "source_id", "workspace"],
+      "properties": {
+        "provider": {"const": "karpathy-llm-wiki"},
+        "source_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+        "workspace": {"type": "string", "minLength": 1}
+      }
+    },
+    "code_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "mode"],
+      "properties": {
+        "provider": {"const": "codegraphcontext"},
+        "mode": {"enum": ["off", "auto", "on"]}
+      }
     }
   }
 }
