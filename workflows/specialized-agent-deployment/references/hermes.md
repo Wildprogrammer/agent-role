@@ -38,6 +38,24 @@ terminal:
 
 预览只运行版本、Profile 列表、必要帮助、配置读取和 Skill 列表等只读命令。apply 才执行预览列出的 create/config/file 动作。行为验证使用一次 `-z` 无工具身份冒烟并将 usage 记录写到 Hub staging。
 
+## 可选微信热切换
+
+Hermes 部署可通过 `host_options.weixin_switch` 选择性安装微信 DM Profile 热切换协议；默认不安装，字段缺省时不改变既有请求、Persona 或部署摘要。该能力只引用宿主上的一份共享脚本，不把脚本复制进 Profile，也不修改业务 Skill：
+
+```json
+{
+  "host_options": {
+    "weixin_switch": {
+      "script_path": "<ABSOLUTE_WEIXIN_SWITCH_SCRIPT>"
+    }
+  }
+}
+```
+
+preview 要求 `script_path` 为可读的绝对路径，绑定文件 SHA，并且只执行 `python <script_path> list` 做只读协议探测；不读取或保存列表输出。预检通过后，目标 Profile 的 `SOUL.md` 才加入受标记块管理的 `/agent <profile名>` 协议：先用 `list` 验证目标，回复“确认切换到 <目标>？”，且确认仅在当前会话有效；用户明确确认后才执行 `switch --profile <目标> --yes`。执行前告知微信约 30 秒离线，失败或结果未知时直接报告且不重试。
+
+预检失败不会阻断核心 Profile 部署：预览记录 guidance，Persona 不安装切换块，验证结果为 `partially_verified`。预检成功时，Persona 目标字节、唯一标记块和共享脚本 SHA 都参与验证；任一发生漂移即验证失败。路由由已验证脚本按当前 Hermes 配置动态解析，部署请求不固定路由名。
+
 ## 可选完整启用
 
 核心部署也支持顶层 `runtime` 的[独立运行副本](standalone-runtime.md)，不必启用模型或 Gateway 迁移。默认由系统 Python 运行源码副本，用户明确要求隔离时才新建私有环境；资源副本先验证，随后才设置 Profile 的 Persona 和 MCP 引用。

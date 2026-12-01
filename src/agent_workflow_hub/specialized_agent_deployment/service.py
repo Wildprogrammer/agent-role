@@ -146,7 +146,7 @@ class DeploymentService:
                 if release.is_relative_to(target) or target.is_relative_to(release):
                     raise DeploymentServiceError("runtime release and host Profile/Preset must be separate directories")
             facts = replace(facts, facts={**facts.facts, "runtime": runtime})
-        persona = render_persona(request, snapshots)
+        persona = render_persona(request, snapshots, facts)
         writes = adapter.plan_writes(request, snapshots, persona, facts)
         if runtime is not None and writes:
             runtime_description = (
@@ -160,7 +160,7 @@ class DeploymentService:
                 description=runtime_description,
                 parameters={"kind": "runtime-prepare", "commands": runtime["commands"]},
             ), *writes)
-        plan = build_deployment_plan(request, snapshots, facts, writes)
+        plan = build_deployment_plan(request, snapshots, facts, writes, persona=persona)
         self._stage_file_payloads(
             hub_root,
             staging_root,

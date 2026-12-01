@@ -63,6 +63,8 @@ class FakeRunner:
         if value is None:
             return result(argv, 0, "")
         return value
+from agent_workflow_hub.specialized_agent_deployment.weixin_switch import MARKER_END, MARKER_START
+
 
 
 def result(
@@ -136,6 +138,10 @@ def enablement_options(*platforms: str) -> dict[str, object]:
             "behavior_check": "readiness_only",
         }
     }
+
+
+def weixin_switch_options(script_path: Path) -> dict[str, object]:
+    return {"weixin_switch": {"script_path": str(script_path.resolve())}}
 
 
 def prepare_enablement_source(tmp_path: Path) -> Path:
@@ -463,6 +469,85 @@ def test_discover_missing_host_returns_guidance(tmp_path: Path) -> None:
     facts = adapter.discover(request(tmp_path))
     assert facts.compatibility == "missing"
     assert "guidance" in facts.facts
+
+
+def test_discover_preflights_weixin_switch_and_binds_script_sha(
+    tmp_path: Path,
+) -> None:
+    script = (tmp_path / "weixin_profile_switch.py").resolve()
+    script.write_text("# fixture switch provider\n", encoding="utf-8")
+    probe = ("python", str(script), "list")
+    runner = FakeRunner(
+        discovery_responses()
+        | {probe: result(probe, stdout="default\nfixture-agent\n")}
+    )
+    adapter = HermesAdapter(
+        runner,
+        profiles_root=(tmp_path / "profiles").resolve(),
+        staging_root=(tmp_path / "staging").resolve(),
+    )
+
+    facts = adapter.discover(
+        request(tmp_path, host_options=weixin_switch_options(script))
+    )
+
+    assert facts.compatibility == "verified"
+    assert facts.facts["weixin_switch"] == {
+        "status": "ready",
+        "script_path": str(script),
+        "script_sha256": hashlib.sha256(script.read_bytes()).hexdigest(),
+    }
+    assert (probe, "preview") in runner.calls
+
+
+def test_unavailable_weixin_switch_omits_block_without_blocking_core_plan(
+    tmp_path: Path,
+) -> None:
+    script = (tmp_path / "missing-weixin-profile-switch.py").resolve()
+    requested = request(tmp_path, host_options=weixin_switch_options(script))
+    adapter = HermesAdapter(
+        FakeRunner(discovery_responses()),
+        profiles_root=(tmp_path / "profiles").resolve(),
+        staging_root=(tmp_path / "staging").resolve(),
+    )
+
+    facts = adapter.discover(requested)
+    persona = render_persona(requested, snapshots(), facts)
+    intents = adapter.plan_writes(requested, snapshots(), persona, facts)
+
+    assert facts.compatibility == "verified"
+    assert facts.facts["weixin_switch"]["status"] == "unavailable"
+    assert "guidance" in facts.facts
+    assert MARKER_START not in persona
+    assert intents
+
+
+def test_ready_weixin_switch_is_bound_to_persona_and_plan(
+    tmp_path: Path,
+) -> None:
+    script = (tmp_path / "weixin_profile_switch.py").resolve()
+    script.write_text("# fixture switch provider\n", encoding="utf-8")
+    probe = ("python", str(script), "list")
+    requested = request(tmp_path, host_options=weixin_switch_options(script))
+    adapter = HermesAdapter(
+        FakeRunner(discovery_responses() | {probe: result(probe)}),
+        profiles_root=(tmp_path / "profiles").resolve(),
+        staging_root=(tmp_path / "staging").resolve(),
+    )
+
+    facts = adapter.discover(requested)
+    persona = render_persona(requested, snapshots(), facts)
+    intents = adapter.plan_writes(requested, snapshots(), persona, facts)
+    plan = build_deployment_plan(requested, snapshots(), facts, intents)
+    persona_intent = next(
+        item for item in intents if Path(item.target).name == "SOUL.md"
+    )
+
+    assert persona.count(MARKER_START) == 1
+    assert persona.count(MARKER_END) == 1
+    assert plan.persona == persona
+    assert plan.persona_sha256 == hashlib.sha256(persona.encode()).hexdigest()
+    assert persona_intent.content_sha256 == plan.persona_sha256
 
 
 def test_plan_lists_exact_profile_files_config_and_behavior_commands(
@@ -1060,28 +1145,40 @@ def test_create_unknown_result_does_not_delete_profile(tmp_path: Path) -> None:
     assert not any(argv[:3] == ("hermes", "profile", "delete") for argv, _ in runner.calls)
 
 
-def test_verify_reads_config_skills_and_behavior(tmp_path: Path) -> None:
-    requested = request(tmp_path)
+@pytest.mark.parametrize("switch_status", ["absent", "ready", "unavailable"])
+def test_verify_reads_config_skills_and_behavior(tmp_path: Path, switch_status: str) -> None:
+    script = (tmp_path / "weixin_profile_switch.py").resolve()
+    responses = discovery_responses()
+    if switch_status == "ready":
+        script.write_text("# fixture switch provider\n", encoding="utf-8")
+        probe = ("python", str(script), "list")
+        responses[probe] = result(probe)
+    options = {} if switch_status == "absent" else weixin_switch_options(script)
+    requested = request(tmp_path, host_options=options)
     profiles_root = (tmp_path / "profiles").resolve()
     target = profiles_root / requested.agent_id
     staging = (tmp_path / "staging").resolve()
     adapter = HermesAdapter(
-        FakeRunner(discovery_responses()),
+        FakeRunner(responses),
         profiles_root=profiles_root,
         staging_root=staging,
     )
     facts = adapter.discover(requested)
+    persona = render_persona(requested, snapshots(), facts)
     intents = adapter.plan_writes(
         requested,
         snapshots(),
-        render_persona(requested, snapshots()),
+        persona,
         facts,
     )
     plan = build_deployment_plan(requested, snapshots(), facts, intents)
     manifest = planned_manifest(plan)
     target.mkdir(parents=True)
-    persona = render_persona(requested, snapshots()).encode("utf-8")
-    (target / "SOUL.md").write_bytes(persona)
+    persona_bytes = persona.encode("utf-8")
+    if switch_status != "absent":
+        (staging / "host-files").mkdir(parents=True, exist_ok=True)
+        (staging / "host-files" / "SOUL.md").write_bytes(persona_bytes)
+    (target / "SOUL.md").write_bytes(persona_bytes)
     (target / ".agent-workflow-hub-deployment.json").write_text(
         json.dumps(
             {
@@ -1089,7 +1186,7 @@ def test_verify_reads_config_skills_and_behavior(tmp_path: Path) -> None:
                 "deployment_id": requested.deployment_id,
                 "agent_id": requested.agent_id,
                 "host": "hermes",
-                "persona_sha256": hashlib.sha256(persona).hexdigest(),
+                "persona_sha256": hashlib.sha256(persona_bytes).hexdigest(),
             }
         ),
         encoding="utf-8",
@@ -1138,9 +1235,16 @@ def test_verify_reads_config_skills_and_behavior(tmp_path: Path) -> None:
             behavior_evidence_path=None,
         )
     )
-    assert verification.status == "verified", verification.to_mapping()
+    expected_status = "partially_verified" if switch_status == "unavailable" else "verified"
+    assert verification.status == expected_status, verification.to_mapping()
+    assert verification.static["persona"] is True
+    if switch_status == "absent":
+        assert "weixin_switch" not in verification.static
+    else:
+        assert verification.static["weixin_switch"] is True
     called = [argv for argv, _ in verify_runner.calls]
     assert not any("agent.system_prompt_file" in argv for argv in called)
+
     assert (
         "hermes",
         "--profile",
@@ -1149,6 +1253,32 @@ def test_verify_reads_config_skills_and_behavior(tmp_path: Path) -> None:
         "get",
         "terminal.cwd",
     ) in called
+
+    if switch_status != "ready":
+        return
+
+    (target / "SOUL.md").write_text("# drifted persona\n", encoding="utf-8")
+    drifted_persona = verifying.verify(
+        VerifyContext(
+            manifest=manifest,
+            staging_root=staging,
+            behavior_evidence_path=None,
+        )
+    )
+    assert drifted_persona.status == "failed"
+    assert drifted_persona.static["persona"] is False
+
+    (target / "SOUL.md").write_bytes(persona_bytes)
+    script.write_text("# changed after preview\n", encoding="utf-8")
+    drifted_script = verifying.verify(
+        VerifyContext(
+            manifest=manifest,
+            staging_root=staging,
+            behavior_evidence_path=None,
+        )
+    )
+    assert drifted_script.status == "failed"
+    assert drifted_script.static["weixin_switch"] is False
 
 
 def test_verify_reports_full_enablement_readiness_without_business_run(

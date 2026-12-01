@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
-from .contracts import DeploymentPlan, DeploymentRequest, SkillSnapshot
+from .contracts import DeploymentPlan, DeploymentRequest, HostFacts, SkillSnapshot
 from .runtime_bundle import runtime_python
+from .weixin_switch import (
+    parse_weixin_switch_request,
+    render_weixin_switch_block,
+    replace_or_append_block,
+)
 
 
 class DeploymentRenderingError(ValueError):
@@ -39,6 +45,7 @@ def _validate_snapshot_composition(
 def render_persona(
     request: DeploymentRequest,
     snapshots: tuple[SkillSnapshot, ...],
+    host_facts: HostFacts | None = None,
 ) -> str:
     """Render identity and routing only; workflow logic remains in Skills."""
 
@@ -97,7 +104,7 @@ def render_persona(
             + "\n".join(lines)
             + "\n"
         )
-    return (
+    persona = (
         f"# {request.display_name}\n\n"
         f"你是专用于“{request.purpose}”的 Agent。\n\n"
         f"默认主工作流：`{request.primary_workflow}`。\n\n"
@@ -110,6 +117,17 @@ def render_persona(
         f"{runtime_text}"
         f"{collaboration_text}"
     )
+    switch = parse_weixin_switch_request(request)
+    switch_facts = host_facts.facts.get("weixin_switch") if host_facts else None
+    if (
+        switch is not None
+        and isinstance(switch_facts, Mapping)
+        and switch_facts.get("status") == "ready"
+    ):
+        persona = replace_or_append_block(
+            persona.encode("utf-8"), render_weixin_switch_block(switch)
+        ).decode("utf-8")
+    return persona
 
 
 def render_deployment_preview(plan: DeploymentPlan) -> str:

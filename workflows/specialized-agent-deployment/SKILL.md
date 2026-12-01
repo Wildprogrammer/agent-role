@@ -54,6 +54,8 @@ DSH/Hermes 选择需要 MCP 的工作流时，将按所属 Skill 核实的启动
 
 定时能力必须显式请求：DSH 使用 `host_options.schedule.enabled` 控制新版提醒工具是否进入 Preset；Hermes 使用 `host_options.cron_jobs` 部署具名 Cron。两者都进入同一 plan SHA 和唯一部署确认，不默认创建任务，也不接管用户已有任务。
 
+Hermes 可选 `host_options.weixin_switch` 为 Profile 的 `SOUL.md` 写入微信热切换协议。预览只探测共享脚本的 `list` 并绑定 SHA。`/agent <profile>` 切换需要当前会话确认，缺省时保持现有部署行为。
+
 ## 输出与命名规则
 
 每个 `deployment_id` 在本工作流 `outputs/` 下只生成 `deployment-preview.md`、`deployment-manifest.json` 和验证后的 `verification.json`；staging 位于 Hub `workspace/workflows/specialized-agent-deployment/<deployment_id>/`。宿主目标由适配器发现并写入预览，不从输出目录名推断。

@@ -159,6 +159,9 @@
                   }
                 ]
               },
+              "weixin_switch": {
+                "$ref": "#/$defs/weixinSwitch"
+              },
               "mcp_servers": {
                 "type": "array",
                 "items": {
@@ -337,6 +340,20 @@
     "kebab": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "weixinSwitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script_path"
+      ],
+      "properties": {
+        "script_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hermes host 上既有微信 Profile 切换脚本的绝对路径。"
+        }
+      }
     },
     "hermesEnablement": {
       "type": "object",

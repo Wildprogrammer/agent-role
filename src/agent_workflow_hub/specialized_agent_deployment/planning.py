@@ -25,6 +25,8 @@ def build_deployment_plan(
     snapshots: tuple[SkillSnapshot, ...],
     host_facts: HostFacts,
     writes: tuple[WriteIntent, ...],
+    *,
+    persona: str | None = None,
 ) -> DeploymentPlan:
     """Bind the request, frozen sources, persona, host facts, and writes."""
 
@@ -34,7 +36,8 @@ def build_deployment_plan(
     writes = tuple(writes)
     if type(host_facts) is not HostFacts:
         raise DeploymentPlanningError("host_facts must be HostFacts")
-    persona = render_persona(request, snapshots)
+    if persona is None:
+        persona = render_persona(request, snapshots, host_facts)
     return DeploymentPlan(
         schema_version=request.schema_version,
         request=request,

@@ -39,6 +39,7 @@ from ..filesystem import (
 from ..runner import CommandExecutionError, CommandResult, CommandRunner
 from ..mcp_bindings import mcp_servers
 from ..sources import SourceSnapshotError, snapshot_skill
+from ..weixin_switch import MARKER_END, MARKER_START, parse_weixin_switch_request
 from .base import (
     ApplyContext,
     FinalizeContext,
@@ -394,6 +395,45 @@ class HermesAdapter:
             except HermesCronError as exc:
                 compatibility = "unverified"
                 facts["guidance"] = [str(exc)]
+        switch = parse_weixin_switch_request(request)
+        if switch is not None:
+            switch_fact: dict[str, object] = {
+                "status": "unavailable",
+                "script_path": switch.script_path,
+                "script_sha256": None,
+            }
+            switch_guidance: str | None = None
+            script_path = Path(switch.script_path)
+            try:
+                if not script_path.is_file():
+                    switch_guidance = (
+                        "微信热切换共享脚本不存在；核心 Profile 仍可部署，但不会写入切换协议。"
+                    )
+                else:
+                    script_bytes = script_path.read_bytes()
+                    switch_fact["script_sha256"] = hashlib.sha256(
+                        script_bytes
+                    ).hexdigest()
+                    probe = self._runner.run(
+                        ("python", switch.script_path, "list"),
+                        phase="preview",
+                    )
+                    if probe.exit_code == 0:
+                        switch_fact["status"] = "ready"
+                    else:
+                        switch_guidance = (
+                            "微信热切换脚本 list 预检失败；核心 Profile 仍可部署，但不会写入切换协议。"
+                        )
+            except (OSError, CommandExecutionError):
+                switch_guidance = (
+                    "微信热切换脚本不可读或无法执行 list 预检；核心 Profile 仍可部署，但不会写入切换协议。"
+                )
+            facts["weixin_switch"] = switch_fact
+            if switch_guidance is not None:
+                facts["guidance"] = [
+                    *cast(list[str], facts.get("guidance", [])),
+                    switch_guidance,
+                ]
         api_collaborators = tuple(
             item
             for item in request.collaborators
@@ -401,7 +441,7 @@ class HermesAdapter:
         )
         if api_collaborators:
             api_facts: list[dict[str, object]] = []
-            guidance: list[str] = []
+            guidance = list(cast(list[str], facts.get("guidance", [])))
             version_ready = _version_at_least(
                 version,
                 HERMES_RUNS_API_MIN_VERSION,
@@ -1081,6 +1121,14 @@ class HermesAdapter:
         marker_ok = False
         persona_ok = False
         trees_ok = True
+        switch_ok = True
+        switch = parse_weixin_switch_request(request)
+        switch_facts = manifest.host_facts.facts.get("weixin_switch")
+        switch_ready = (
+            switch is not None
+            and isinstance(switch_facts, Mapping)
+            and switch_facts.get("status") == "ready"
+        )
         if static_ok:
             try:
                 marker = read_json_object(target_root / MANAGED_MARKER)
@@ -1107,9 +1155,29 @@ class HermesAdapter:
                     )
                     actual = snapshot_skill(target_root, selection)
                     trees_ok = trees_ok and actual.tree_sha256 == expected
+                if switch is not None:
+                    planned_persona = context.staging_root / "host-files" / "SOUL.md"
+                    persona_ok = persona_ok and persona == planned_persona.read_bytes()
+                    start_count = persona.count(MARKER_START.encode("utf-8"))
+                    end_count = persona.count(MARKER_END.encode("utf-8"))
+                    if switch_ready:
+                        expected_script_sha = switch_facts.get("script_sha256")
+                        switch_ok = (
+                            start_count == 1
+                            and end_count == 1
+                            and isinstance(expected_script_sha, str)
+                            and hashlib.sha256(
+                                Path(switch.script_path).read_bytes()
+                            ).hexdigest()
+                            == expected_script_sha
+                        )
+                    else:
+                        switch_ok = start_count == 0 and end_count == 0
             except (ValueError, OSError, SourceSnapshotError):
                 static_ok = False
                 trees_ok = False
+                persona_ok = False
+                switch_ok = False
         cwd_config_result = self._runner.run(
             (
                 "hermes",
@@ -1131,7 +1199,7 @@ class HermesAdapter:
                 config_ok = config_ok and _read_mcp_values(target_root / "config.yaml", bindings) == bindings
             except (ValueError, OSError, yaml.YAMLError):
                 config_ok = False
-        static_ok = static_ok and marker_ok and persona_ok and trees_ok and config_ok
+        static_ok = static_ok and marker_ok and persona_ok and trees_ok and config_ok and switch_ok
         try:
             cron_specs = parse_cron_specs(request)
             cron_ok = (
@@ -1390,10 +1458,12 @@ class HermesAdapter:
 
         if not core_ok:
             status = "failed"
-        elif enablement_result.status == "verified" or not enablement_result.requested:
-            status = "verified"
         elif enablement_result.status == "outcome_unknown":
             status = "outcome_unknown"
+        elif switch is not None and not switch_ready:
+            status = "partially_verified"
+        elif enablement_result.status == "verified" or not enablement_result.requested:
+            status = "verified"
         else:
             status = "partially_verified"
         if bindings and status == "verified":
@@ -1406,6 +1476,8 @@ class HermesAdapter:
                 "status": "passed" if static_ok else "failed",
                 "marker": marker_ok,
                 "skill_trees": trees_ok,
+                "persona": persona_ok,
+                **({"weixin_switch": switch_ok} if switch is not None else {}),
                 "config": config_ok,
                 "cron": cron_ok,
             },

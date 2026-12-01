@@ -437,6 +437,8 @@ class DeploymentRequest:
         frozen = _freeze(self.host_options)
         if not isinstance(frozen, Mapping):
             raise DeploymentContractError("host_options must be an object")
+        if self.host != "hermes" and "weixin_switch" in frozen:
+            raise DeploymentContractError("weixin_switch requires the Hermes host")
         object.__setattr__(self, "host_options", frozen)
         collaborators = tuple(self.collaborators)
         if not all(type(item) is Collaborator for item in collaborators):

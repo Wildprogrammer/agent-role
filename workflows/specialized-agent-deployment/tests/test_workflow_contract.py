@@ -151,6 +151,21 @@ def test_request_schema_is_closed_and_limits_supported_hosts() -> None:
     assert api_rule["then"]["properties"]["local_role"]["const"] == "consumer"
 
 
+def test_weixin_switch_schema_is_available_only_for_hermes() -> None:
+    schema_path = WORKFLOW_ROOT / "references" / "deployment-request.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    hermes_options = schema["allOf"][0]["then"]["properties"]["host_options"]
+    assert hermes_options["properties"]["weixin_switch"] == {
+        "$ref": "#/$defs/weixinSwitch"
+    }
+    switch = schema["$defs"]["weixinSwitch"]
+    assert switch["additionalProperties"] is False
+    assert switch["required"] == ["script_path"]
+    assert set(switch["properties"]) == {"script_path"}
+    dsh_options = schema["allOf"][1]["then"]["properties"]["host_options"]
+    assert "weixin_switch" not in dsh_options["properties"]
+
+
 def test_skill_owns_deployment_copy_specialization_without_mutating_templates() -> None:
     _, body = parse_markdown(SKILL_PATH)
     for phrase in (

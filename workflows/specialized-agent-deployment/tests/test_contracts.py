@@ -147,6 +147,41 @@ def test_request_round_trip_is_finite_and_canonical(tmp_path: Path) -> None:
     json.dumps(request.to_mapping(), allow_nan=False)
 
 
+def test_optional_weixin_switch_is_sha_bound_and_absence_is_unchanged(
+    tmp_path: Path,
+) -> None:
+    legacy = DeploymentRequest.from_mapping(valid_request(tmp_path))
+    script = str((tmp_path / "weixin_profile_switch.py").resolve())
+    with_switch = DeploymentRequest.from_mapping(
+        valid_request(tmp_path)
+        | {
+            "host_options": {
+                **valid_request(tmp_path)["host_options"],
+                "weixin_switch": {"script_path": script},
+            }
+        }
+    )
+
+    assert "weixin_switch" not in legacy.to_mapping()["host_options"]
+    assert DeploymentRequest.from_mapping(with_switch.to_mapping()) == with_switch
+    assert canonical_sha256(legacy.to_mapping()) != canonical_sha256(
+        with_switch.to_mapping()
+    )
+
+
+def test_non_hermes_request_rejects_weixin_switch(tmp_path: Path) -> None:
+    mapping = valid_request(tmp_path)
+    mapping["host"] = "deepseek-harness"
+    mapping["host_options"] = {
+        "weixin_switch": {
+            "script_path": str((tmp_path / "weixin_profile_switch.py").resolve())
+        }
+    }
+
+    with pytest.raises(DeploymentContractError, match="Hermes"):
+        DeploymentRequest.from_mapping(mapping)
+
+
 def test_request_normalizes_hermes_business_collaborator(tmp_path: Path) -> None:
     mapping = valid_request(tmp_path) | {
         "collaborators": [
