@@ -113,6 +113,32 @@ def test_runtime_snapshot_has_code_resources_and_wheels_not_private_outputs(tmp_
     assert not Path(request.runtime["destination"]).exists()
 
 
+def test_runtime_places_external_skills_in_the_external_catalog(tmp_path):
+    from agent_workflow_hub.specialized_agent_deployment.runtime_bundle import plan_runtime
+
+    hub, original = fixture_request(tmp_path)
+    auxiliary = tmp_path / "fixture-auxiliary"
+    auxiliary.mkdir()
+    (auxiliary / "SKILL.md").write_text(
+        "---\nname: fixture-auxiliary\ndescription: fixture\n---\n# Use\n",
+        encoding="utf-8",
+    )
+    request = DeploymentRequest.from_mapping(original.to_mapping() | {
+        "auxiliary_skills": [{
+            "name": "fixture-auxiliary",
+            "source_kind": "external-skill",
+            "source": str(auxiliary),
+            "reason": "runtime regression fixture",
+        }],
+    })
+
+    plan = plan_runtime(hub, request, snapshot_composition(hub, request))
+    paths = {record["path"] for record in plan["files"]}
+    assert "hub/external-skills/fixture-auxiliary/SKILL.md" in paths
+    assert "hub/workflows/fixture-auxiliary/SKILL.md" not in paths
+    assert "hub/workflows/primary-flow/SKILL.md" in paths
+
+
 def test_runtime_source_or_wheel_change_changes_plan(tmp_path):
     from agent_workflow_hub.specialized_agent_deployment.runtime_bundle import plan_runtime
     hub, request = fixture_request(tmp_path)

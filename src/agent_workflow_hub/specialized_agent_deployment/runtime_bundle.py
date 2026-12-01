@@ -183,10 +183,18 @@ def plan_runtime(hub: Path, request: DeploymentRequest, snapshots: tuple[SkillSn
             files.append(_record(path, "hub/" + path.relative_to(hub).as_posix()))
     for snapshot in snapshots:
         source = resolve_skill_source(hub, snapshot.selection)
+        content_root = (
+            "workflows"
+            if snapshot.selection.source_kind == "hub-workflow"
+            else "external-skills"
+        )
         for item in snapshot.files:
             if Path(item.relative_path).name == ".env":
                 raise RuntimeBundleError("private .env is not a deployable Skill resource; use an external config reference")
-            record = _record(source / item.relative_path, f"hub/workflows/{snapshot.selection.name}/{item.relative_path}")
+            record = _record(
+                source / item.relative_path,
+                f"hub/{content_root}/{snapshot.selection.name}/{item.relative_path}",
+            )
             if (record["sha256"], record["size"]) != (item.sha256, item.size):
                 raise RuntimeBundleError("Skill changed while preparing runtime")
             files.append(record)
