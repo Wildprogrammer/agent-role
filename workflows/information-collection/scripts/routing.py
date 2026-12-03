@@ -7,12 +7,13 @@ Callers map real observations onto :class:`RouteEvent` values and drive
 decide whether a candidate or redirect URL stays inside the approved
 collection scope.
 
-Route order: direct -> tavily -> browser layer. Inside the browser layer
+The default route is direct -> tavily -> browser layer. Inside the browser layer
 Playwright is preferred and ``agent-browser`` is the same-layer fallback.
 A success event is terminal; failed/unavailable events advance to the next
 implementation; the final browser fallback failing is terminal.
 When the current task does not allow Tavily, callers emit ``UNAVAILABLE``
 so the route skips the Tavily layer and moves straight to the browser.
+Explicitly selected CloakBrowser runs use that implementation only.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ class RouteImplementation(StrEnum):
     TAVILY = "tavily"
     PLAYWRIGHT = "playwright"
     AGENT_BROWSER = "agent-browser"
+    CLOAKBROWSER = "cloakbrowser"
 
 
 class RouteStatus(StrEnum):
@@ -53,14 +55,20 @@ class RouteState:
     preferred_browser: RouteImplementation = RouteImplementation.PLAYWRIGHT
 
     @classmethod
-    def start(cls, *, prefer_agent_browser: bool = False) -> "RouteState":
-        preferred_browser = (
-            RouteImplementation.AGENT_BROWSER
-            if prefer_agent_browser
-            else RouteImplementation.PLAYWRIGHT
-        )
+    def start(
+        cls, *, prefer_agent_browser: bool = False, use_cloakbrowser: bool = False
+    ) -> "RouteState":
+        if use_cloakbrowser and prefer_agent_browser:
+            raise ValueError("choose a single browser mode")
+        preferred_browser = RouteImplementation.PLAYWRIGHT
+        if use_cloakbrowser:
+            preferred_browser = RouteImplementation.CLOAKBROWSER
+        elif prefer_agent_browser:
+            preferred_browser = RouteImplementation.AGENT_BROWSER
         return cls(
-            current_implementation=RouteImplementation.DIRECT,
+            current_implementation=(
+                preferred_browser if use_cloakbrowser else RouteImplementation.DIRECT
+            ),
             status=RouteStatus.ACTIVE,
             attempted=(),
             preferred_browser=preferred_browser,
@@ -83,7 +91,8 @@ def transition(state: RouteState, event: RouteEvent) -> RouteState:
     ``UNAVAILABLE`` move ``DIRECT -> TAVILY -> preferred browser``; with
     Playwright preferred the browser layer is ``PLAYWRIGHT -> AGENT_BROWSER
     -> failed``; with agent-browser preferred the browser entry is
-    ``AGENT_BROWSER`` directly and its failure is terminal. Terminal states
+    ``AGENT_BROWSER`` directly and its failure is terminal. The
+    ``CLOAKBROWSER`` route is also terminal on failure. Terminal states
     reject every later event. When Tavily is not allowed, the caller maps
     that to ``UNAVAILABLE`` so the Tavily layer is skipped without an attempt.
     """
@@ -104,7 +113,7 @@ def transition(state: RouteState, event: RouteEvent) -> RouteState:
             preferred_browser=state.preferred_browser,
         )
 
-    if current is RouteImplementation.AGENT_BROWSER:
+    if current in {RouteImplementation.AGENT_BROWSER, RouteImplementation.CLOAKBROWSER}:
         return RouteState(
             current_implementation=None,
             status=RouteStatus.FAILED,

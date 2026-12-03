@@ -151,6 +151,29 @@ def test_explicit_agent_browser_preference_skips_playwright() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("event", "status"),
+    [
+        (RouteEvent.SUCCESS, RouteStatus.SUCCEEDED),
+        (RouteEvent.FAILED, RouteStatus.FAILED),
+        (RouteEvent.UNAVAILABLE, RouteStatus.FAILED),
+    ],
+)
+def test_explicit_cloakbrowser_runs_without_fallback(event, status) -> None:
+    state = RouteState.start(use_cloakbrowser=True)
+    assert state.current_implementation is RouteImplementation.CLOAKBROWSER
+    assert state.preferred_browser is RouteImplementation.CLOAKBROWSER
+    state = transition(state, event)
+    assert state.status is status
+    assert state.current_implementation is None
+    assert state.attempted == (RouteImplementation.CLOAKBROWSER,)
+
+
+def test_explicit_browser_modes_are_mutually_exclusive() -> None:
+    with pytest.raises(ValueError, match="single browser mode"):
+        RouteState.start(use_cloakbrowser=True, prefer_agent_browser=True)
+
+
 def test_normalize_url_lowercases_scheme_and_host_and_strips_fragment() -> None:
     assert normalize_url("HTTPS://Example.COM/a?q=1#section") == "https://example.com/a?q=1"
 

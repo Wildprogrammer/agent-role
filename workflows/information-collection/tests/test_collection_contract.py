@@ -48,7 +48,6 @@ def test_information_collection_skill_declares_safe_first_phase_boundaries():
         "验证码",
         "付费墙",
         "Cookie、凭据、会话令牌",
-        "CloakBrowser",
         "代理、指纹、UA、语言、视窗和端点轮换",
     ):
         assert removed not in contract.body
@@ -112,6 +111,11 @@ def test_information_collection_routing_layers_are_ordered_and_scope_rules_bound
         "忽略 scheme 与端口",
         "跨域永不自动扩展",
         "重定向跨域拒绝",
+        "浏览器层优先使用宿主已连接、且本次任务允许访问的用户浏览器会话",
+        "RouteState.start()",
+        "RouteState.start(use_cloakbrowser=True)",
+        "cloakbrowser_read.py",
+        "CLOAKBROWSER_BINARY_PATH",
     ):
         assert required in body
 
