@@ -4,7 +4,7 @@ description: Use when a user needs one or more explicitly scoped web sources col
 compatibility: Agent Workflow Hub spec 1.0; first phase is skill-driven and has no mandatory external capability.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.2.2"
+  workflow-version: "0.2.3"
   display-name: "Information Collection"
   execution-modes: '["single-agent","multi-agent"]'
   no-multi-agent-fallback: "serial"
@@ -124,8 +124,8 @@ Tavily 与其他第三方云端搜索、解析或模型辅助筛选一样，仅�
 ### CloakBrowser 模式
 
 仅在用户明确指定 CloakBrowser 内核时启用此模式。用于渲染普通方式可访问、且已获准采集的
-公开网页。每次启动使用临时浏览器会话，
-通过 Playwright 请求读取页面，再由 CloakBrowser 渲染。站点拒绝访问、要求登录或出现访问
+公开网页。默认以前台窗口运行，每次使用临时浏览器会话。通过 Playwright 请求读取页面，
+再由 CloakBrowser 渲染。站点拒绝访问、要求登录或出现访问
 验证时，记录原因并停止该页采集。运行时不可用或采集失败时报告原因，按用户指定的方式切换路线。
 
 运行前先以只读方式确认所选 Python 已安装 `cloakbrowser`，且 `CLOAKBROWSER_BINARY_PATH`
@@ -136,7 +136,12 @@ Tavily 与其他第三方云端搜索、解析或模型辅助筛选一样，仅�
 
 使用同一个 Python 解释器执行 `<HUB_ROOT>/workflows/information-collection/scripts/cloakbrowser_read.py`，
 位置参数传本次获准的 HTTP/HTTPS URL。默认读取正文，可用 `--selector` 等待指定正文节点并读取
-其可见文本。同域跟随只在事先已明确授权时传 `--start-url` 和 `--follow-same-domain`，每次调用
+其可见文本。默认启用拟人模式并使用 `default` 预设。可用 `--no-humanize` 关闭，用
+`--human-preset` 选择预设，或用 `--human-config` 传入 JSON 对象覆盖本机封装支持的字段。
+自定义配置在浏览器启动前校验。已验证的 CloakBrowser Python 封装版本为 `0.7.3`。
+若旧版封装缺少拟人接口，可只传 `--no-humanize`。前台运行需要可用的桌面会话。
+
+同域跟随只在事先已明确授权时传 `--start-url` 和 `--follow-same-domain`，每次调用
 读取一页，仍按任务总页数限制执行。脚本在发出请求前检查重定向，支持同域页面重定向；
 页面资源限同域只读请求。结果输出为 JSON，包含标题、正文、起始请求 URL、`final URL`、
 采集时间和是否截断。交付前确认得到的是正文。

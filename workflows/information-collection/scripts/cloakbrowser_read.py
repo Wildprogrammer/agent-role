@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime
 import json
+import math
 import os
 from pathlib import Path
 import sys
 from time import monotonic
+from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urljoin, urlsplit
 
 from routing import RouteImplementation, Scope, normalize_url
@@ -19,26 +21,123 @@ MAX_REDIRECTS = 5
 MAX_TEXT_CHARS = 60_000
 
 
+DEFAULT_HUMANIZE = True
+DEFAULT_HUMAN_PRESET = "default"
+VALID_HUMAN_PRESETS = {"default", "careful"}
+
+
 class CollectionError(RuntimeError):
     pass
 
 
-def _launch_installed_browser():
+def _parse_human_config(raw: str | None) -> dict[str, object] | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CollectionError("Use a valid JSON object for --human-config.") from exc
+    if not isinstance(parsed, dict):
+        raise CollectionError("Use a JSON object for --human-config.")
+    return parsed
+
+
+def _is_finite_number(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _validate_human_config(preset: str, overrides: dict[str, object] | None) -> None:
+    try:
+        from cloakbrowser.human.config import HumanConfigOverrides, resolve_config
+    except ImportError:
+        raise CollectionError(
+            "The installed CloakBrowser runtime cannot validate humanization settings. "
+            "Use a compatible runtime or run with --no-humanize and omit humanization overrides."
+        ) from None
+
+    field_types = get_type_hints(HumanConfigOverrides)
+    for field, value in (overrides or {}).items():
+        expected = field_types.get(field)
+        if expected is None:
+            raise CollectionError("Unknown field in --human-config.")
+        if expected in (int, bool):
+            valid = type(value) is expected
+        elif expected is float:
+            valid = _is_finite_number(value)
+        elif get_origin(expected) is tuple and get_args(expected) == (float, float):
+            valid = (
+                isinstance(value, (list, tuple))
+                and len(value) == 2
+                and all(_is_finite_number(item) for item in value)
+            )
+        else:
+            raise CollectionError(f"Unsupported configuration type for {field!r}.")
+        if not valid:
+            raise CollectionError(f"Invalid --human-config value for {field!r}.")
+
+    try:
+        resolve_config(preset, overrides)
+    except (TypeError, ValueError):
+        raise CollectionError("The installed CloakBrowser rejected the configuration.") from None
+
+
+def _launch_installed_browser(
+    *,
+    humanize: bool = DEFAULT_HUMANIZE,
+    human_preset: str = DEFAULT_HUMAN_PRESET,
+    human_config: dict[str, object] | None = None,
+):
     binary_path = Path(os.environ.get("CLOAKBROWSER_BINARY_PATH", ""))
     if not binary_path.is_absolute() or not binary_path.is_file():
         raise CollectionError("Set CLOAKBROWSER_BINARY_PATH to the installed executable.")
+    if human_preset not in VALID_HUMAN_PRESETS:
+        raise CollectionError("Use 'default' or 'careful' for --human-preset.")
     try:
         from cloakbrowser import launch
     except ImportError:
         raise CollectionError("The CloakBrowser Python runtime is unavailable.") from None
-    return launch(stealth_args=False, timeout=10_000)
+    options: dict[str, object] = {
+        "headless": False,
+        "stealth_args": False,
+        "timeout": 10_000,
+    }
+    if humanize or human_config is not None or human_preset != DEFAULT_HUMAN_PRESET:
+        _validate_human_config(human_preset, human_config)
+        options.update(humanize=humanize, human_preset=human_preset)
+    if human_config is not None:
+        options["human_config"] = human_config
+    return launch(**options)
 
 
-def read_page(scope: Scope, url: str, selector: str = "body") -> dict[str, object]:
+def read_page(
+    scope: Scope,
+    url: str,
+    selector: str = "body",
+    *,
+    humanize: bool = DEFAULT_HUMANIZE,
+    human_preset: str = DEFAULT_HUMAN_PRESET,
+    human_config: dict[str, object] | None = None,
+) -> dict[str, object]:
     if urlsplit(url).username is not None or not scope.allows_candidate(url):
         raise CollectionError("The candidate URL is outside the approved scope.")
     current_url = normalize_url(url)
-    browser = _launch_installed_browser()
+    if (
+        humanize is DEFAULT_HUMANIZE
+        and human_preset == DEFAULT_HUMAN_PRESET
+        and human_config is None
+    ):
+        browser = _launch_installed_browser()
+    else:
+        browser = _launch_installed_browser(
+            humanize=humanize,
+            human_preset=human_preset,
+            human_config=human_config,
+        )
     try:
         from playwright.sync_api import Error as BrowserError
 
@@ -147,12 +246,38 @@ def main() -> int:
     parser.add_argument("--start-url", help="Approved start URL, if different from the candidate")
     parser.add_argument("--follow-same-domain", action="store_true")
     parser.add_argument("--selector", default="body", help="Optional content selector")
+    parser.add_argument(
+        "--no-humanize",
+        dest="humanize",
+        action="store_false",
+        default=DEFAULT_HUMANIZE,
+        help="Disable CloakBrowser humanize behavior (enabled by default)",
+    )
+    parser.add_argument(
+        "--human-preset",
+        choices=sorted(VALID_HUMAN_PRESETS),
+        default=DEFAULT_HUMAN_PRESET,
+        help="CloakBrowser humanize preset ('default' or 'careful')",
+    )
+    parser.add_argument(
+        "--human-config",
+        default=None,
+        help="Optional JSON object overriding CloakBrowser human_config fields",
+    )
     args = parser.parse_args()
     try:
         start_url = args.start_url or args.url
         if urlsplit(start_url).username is not None:
             raise CollectionError("Use a URL without embedded credentials.")
-        result = read_page(Scope(start_url, args.follow_same_domain), args.url, args.selector)
+        human_config = _parse_human_config(args.human_config)
+        result = read_page(
+            Scope(start_url, args.follow_same_domain),
+            args.url,
+            args.selector,
+            humanize=args.humanize,
+            human_preset=args.human_preset,
+            human_config=human_config,
+        )
     except CollectionError as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from threading import Thread
 from types import SimpleNamespace
+from typing import TypedDict
 
 import pytest
 
@@ -69,15 +70,107 @@ def test_missing_local_binary_stops_without_installing(monkeypatch):
         cloakbrowser_read._launch_installed_browser()
 
 
-def test_launch_uses_the_cloakbrowser_wrapper(monkeypatch, tmp_path):
+@pytest.fixture
+def cloakbrowser_launch_double(monkeypatch, tmp_path):
+    class ConfigOverrides(TypedDict, total=False):
+        scalar: float
+        count: int
+        enabled: bool
+        pair: tuple[float, float]
+
+    launches = []
+
+    def launch(**options):
+        launches.append(options)
+        return options
+
     binary_path = tmp_path / "chrome.exe"
     binary_path.touch()
     monkeypatch.setenv("CLOAKBROWSER_BINARY_PATH", str(binary_path))
-    monkeypatch.setitem(sys.modules, "cloakbrowser", SimpleNamespace(launch=lambda **options: options))
+    monkeypatch.setitem(sys.modules, "cloakbrowser", SimpleNamespace(launch=launch))
+    config = SimpleNamespace(HumanConfigOverrides=ConfigOverrides, resolve_config=lambda *_: None)
+    monkeypatch.setitem(sys.modules, "cloakbrowser.human.config", config)
+    return launches, config
 
+
+def test_launch_uses_the_cloakbrowser_wrapper_in_headed_mode(cloakbrowser_launch_double):
     assert cloakbrowser_read._launch_installed_browser() == {
-        "stealth_args": False, "timeout": 10_000
+        "headless": False,
+        "stealth_args": False,
+        "timeout": 10_000,
+        "humanize": True,
+        "human_preset": "default",
     }
+
+    assert cloakbrowser_read._launch_installed_browser(
+        humanize=True,
+        human_preset="careful",
+        human_config={"scalar": 1},
+    ) == {
+        "headless": False,
+        "stealth_args": False,
+        "timeout": 10_000,
+        "humanize": True,
+        "human_preset": "careful",
+        "human_config": {"scalar": 1},
+    }
+
+
+def test_opt_out_uses_legacy_launcher_without_humanization_support(cloakbrowser_launch_double, monkeypatch):
+    launches = []
+
+    def launch(*, headless, stealth_args, timeout):
+        launches.append((headless, stealth_args, timeout))
+        return "legacy browser"
+
+    monkeypatch.setitem(sys.modules, "cloakbrowser", SimpleNamespace(launch=launch))
+    monkeypatch.setitem(sys.modules, "cloakbrowser.human.config", None)
+
+    with pytest.raises(cloakbrowser_read.CollectionError, match="--no-humanize"):
+        cloakbrowser_read._launch_installed_browser()
+    assert launches == []
+
+    assert cloakbrowser_read._launch_installed_browser(humanize=False) == "legacy browser"
+    assert launches == [(False, False, 10_000)]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"unknown": 1},
+        {"scalar": "invalid"},
+        {"scalar": float("inf")},
+        {"count": True},
+        {"enabled": 1},
+        {"pair": [1.0]},
+    ],
+)
+def test_rejects_invalid_config_before_browser_launch(cloakbrowser_launch_double, overrides):
+    launches, _ = cloakbrowser_launch_double
+    with pytest.raises(cloakbrowser_read.CollectionError, match="--human-config"):
+        cloakbrowser_read._launch_installed_browser(human_config=overrides)
+    assert launches == []
+
+
+def test_rejects_upstream_config_error_before_browser_launch(cloakbrowser_launch_double):
+    launches, config = cloakbrowser_launch_double
+
+    def reject_config(*_):
+        raise ValueError("unsupported preset")
+
+    config.resolve_config = reject_config
+    with pytest.raises(cloakbrowser_read.CollectionError, match="rejected the configuration"):
+        cloakbrowser_read._launch_installed_browser()
+    assert launches == []
+
+
+def test_parse_human_config_validates_json_object():
+    assert cloakbrowser_read._parse_human_config(None) is None
+    assert cloakbrowser_read._parse_human_config('{"typing_delay": 180}') == {"typing_delay": 180}
+    with pytest.raises(cloakbrowser_read.CollectionError, match="valid JSON"):
+        cloakbrowser_read._parse_human_config("{invalid")
+    with pytest.raises(cloakbrowser_read.CollectionError, match="JSON object"):
+        cloakbrowser_read._parse_human_config("[1, 2]")
 
 
 def test_scoped_navigation_and_rendering_with_chromium(source, monkeypatch):
