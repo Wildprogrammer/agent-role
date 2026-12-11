@@ -44,6 +44,7 @@ class BridgeClient(Protocol):
         binding_revision: int | None = None,
         attachments: Sequence[Mapping[str, object]] | None = None,
         on_progress: Callable[[str], Awaitable[None] | None] | None = None,
+        operation_id: str | None = None,
     ) -> Mapping[str, object]: ...
 
 
@@ -59,7 +60,11 @@ class BridgeProcessSettings:
         cls, environment: Mapping[str, str] | None = None
     ) -> BridgeProcessSettings:
         env = os.environ if environment is None else environment
-        python_path = _absolute_file(env.get("XIAOZHI_HERMES_BRIDGE_PYTHON", ""), "bridge Python")
+        python_path = _absolute_file(
+            env.get("XIAOZHI_HERMES_BRIDGE_PYTHON", ""),
+            "bridge Python",
+            resolve_symlinks=False,
+        )
         script_path = _absolute_file(env.get("XIAOZHI_HERMES_BRIDGE_SCRIPT", ""), "bridge script")
         config_path = _absolute_file(env.get("XIAOZHI_HERMES_BRIDGE_CONFIG", ""), "bridge config")
         digest = env.get("XIAOZHI_HERMES_BRIDGE_CONFIG_SHA256", "").strip()
@@ -86,14 +91,15 @@ class BridgeProcessSettings:
         )
 
 
-def _absolute_file(raw: str, label: str) -> Path:
+def _absolute_file(raw: str, label: str, *, resolve_symlinks: bool = True) -> Path:
     value = raw.strip()
     if not value:
         raise XiaozhiAdapterError(f"{label} path is required")
     path = Path(value)
     if not path.is_absolute() or not path.is_file():
         raise XiaozhiAdapterError(f"{label} must be an existing absolute file")
-    return path.resolve()
+    # Python locates pyvenv.cfg using the executable's original path.
+    return path.resolve() if resolve_symlinks else path
 
 
 class BridgeProcessClient:
@@ -159,6 +165,7 @@ class BridgeProcessClient:
         binding_revision: int | None = None,
         attachments: Sequence[Mapping[str, object]] | None = None,
         on_progress: Callable[[str], Awaitable[None] | None] | None = None,
+        operation_id: str | None = None,
     ) -> Mapping[str, object]:
         request: dict[str, object] = {
             "schema_version": "1.0",
@@ -188,6 +195,8 @@ class BridgeProcessClient:
             request["attachments"] = [dict(item) for item in attachments]
         if on_progress is not None:
             request["stream_progress"] = True
+        if operation_id is not None:
+            request["operation_id"] = operation_id
         payload = json.dumps(
             request, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8") + b"\n"
@@ -649,6 +658,8 @@ class XiaozhiHermesAdapter:
                 "stored_session_id": cast(str, stored_session_id),
                 "binding_revision": cast(int, binding_revision),
             }
+            if submitting.host == "hermes" and os.environ.get("HERMES_WEBUI_GATEWAY_ORIGIN"):
+                dispatch_args["operation_id"] = submitting.operation_id
             if attachments:
                 dispatch_args["attachments"] = attachments
             if on_progress is not None:
@@ -680,7 +691,9 @@ class XiaozhiHermesAdapter:
                 and current.operation_id == submitting.operation_id
             ):
                 if current.state == "cancelling":
-                    if current.cancel_complete:
+                    if response_status in uncertain or not isinstance(response_status, str):
+                        self._pending[session_id] = replace(current, state="outcome_unknown")
+                    elif current.cancel_complete:
                         self._pending.pop(session_id, None)
                     else:
                         self._pending[session_id] = replace(
@@ -738,6 +751,9 @@ class XiaozhiHermesAdapter:
                 raise XiaozhiAdapterError("active Agent operation snapshot is incomplete")
             self._pending[pending_session_id] = replace(pending, state="cancelling")
         try:
+            cancel_args = {}
+            if pending.host == "hermes" and os.environ.get("HERMES_WEBUI_GATEWAY_ORIGIN"):
+                cancel_args["operation_id"] = pending.operation_id
             response = await self._control_client.request(
                 "cancel_bound_voice",
                 session_id=session_id,
@@ -746,6 +762,7 @@ class XiaozhiHermesAdapter:
                 profile=pending.profile,
                 stored_session_id=pending.stored_session_id,
                 binding_revision=pending.binding_revision,
+                **cancel_args,
             )
             response_status = response.get("status")
             accepted = response_status in {"cancelled", "requested"}

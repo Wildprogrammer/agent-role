@@ -61,6 +61,8 @@ ESP32 固件源码、板型定义和生成的 `xiaozhi.bin`、`generated_assets.
 
 ## 输入
 
+Linux 可选 Hermes WebUI 宿主适配。部署变量与限制见 [Linux host adapters](README.md#linux-host-adapters)。
+
 桥接配置必须符合 `references/bridge-config.schema.json`。每个允许的 Profile 都显式声明名称、精确的数值回环 HTTP `/p/<profile>` 地址，以及只保存变量名的 `api_key_env`；密钥值只能由桥接进程环境提供。`trusted_caller_id` 标识唯一受信的 stdio 父进程。`dispatch_enabled` 默认应保持 `false`，直到本机 Hermes Profile 权限和实时提交范围已审查。`require_confirmation` 只控制旧的非绑定 Runs API `dispatch`。独立的 `bound_voice_dispatch_mode` 默认 `confirm`（关闭直写），只有用户确认精确配置摘要后才可设为 `direct`；生命周期操作始终要求确认。
 
 Hermes Profile 白名单完全由仓库外桥接配置的 `profiles` 数组提供。公开示例只使用 `default`、`specialist` 等合成名称，不附带任何维护者的真实 Profile；修改白名单后必须重新计算配置摘要并确认，插件在启动时从同一已确认配置生成工具枚举。

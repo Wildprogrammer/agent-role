@@ -7,6 +7,7 @@ turn share one canonical Session log and one writer.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import uuid
@@ -127,7 +128,7 @@ class DeepSeekHarnessWebGateway:
         self,
         *,
         base_url: str,
-        launch_token: str,
+        launch_token: str | Callable[[], str],
         dsh_home: Path,
         expected_version: str = _DEFAULT_SUPPORTED_VERSION,
         allowed_presets: tuple[str, ...] = (),
@@ -138,8 +139,8 @@ class DeepSeekHarnessWebGateway:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.base_url = validate_dsh_origin(base_url)
-        if not launch_token.strip() or len(launch_token) > 4096:
-            raise DshGatewayError("DSH launch token is unavailable")
+        if isinstance(launch_token, str):
+            self._validate_launch_token(launch_token)
         if expected_version not in SUPPORTED_DSH_VERSIONS:
             raise DshGatewayError("DSH expected version is not supported")
         installed = read_dsh_version(dsh_home)
@@ -162,16 +163,46 @@ class DeepSeekHarnessWebGateway:
             timeout=request_timeout_seconds,
             trust_env=False,
         )
-        self._authenticate(launch_token)
+        self._read_launch_token = launch_token if callable(launch_token) else None
+        self._authenticated_launch_token: str | None = None
+        if isinstance(launch_token, str):
+            self._authenticate(launch_token)
+
+    @staticmethod
+    def _validate_launch_token(token: str) -> None:
+        if not token.strip() or len(token) > 4096:
+            raise DshGatewayError("DSH launch token is unavailable")
+
+    def _refresh_launch_session(self) -> None:
+        if self._read_launch_token is None:
+            return
+        token = self._read_launch_token()
+        self._validate_launch_token(token)
+        if token == self._authenticated_launch_token:
+            return
+        self._authenticated_launch_token = None
+        if isinstance(self._client, httpx.Client):
+            self._client.cookies.clear()
+        self._authenticate(token)
+        self._authenticated_launch_token = token
 
     def _authenticate(self, launch_token: str) -> None:
+        target = f"{self.base_url}/?token={quote(launch_token, safe='')}"
+        logger = logging.getLogger("httpx")
+
+        def omit_auth_request(record: logging.LogRecord) -> bool:
+            return target not in record.getMessage()
+
+        logger.addFilter(omit_auth_request)
         try:
             response = self._client.get(
-                f"{self.base_url}/?token={quote(launch_token, safe='')}",
+                target,
                 headers={"host": urlsplit(self.base_url).netloc},
             )
         except Exception:
             raise DshGatewayError("cannot reach the DSH Web host") from None
+        finally:
+            logger.removeFilter(omit_auth_request)
         status = getattr(response, "status_code", None)
         if status not in {302, 303, 307, 308}:
             raise DshGatewayError("DSH Web authentication was rejected")
@@ -189,6 +220,7 @@ class DeepSeekHarnessWebGateway:
         return cast(Mapping[str, object], value)
 
     def _rpc(self, method: str, args: Mapping[str, object]) -> object:
+        self._refresh_launch_session()
         rpc_id = str(uuid.uuid4())
         outcome_sensitive = method in _OUTCOME_SENSITIVE_METHODS
         body = {
@@ -197,13 +229,26 @@ class DeepSeekHarnessWebGateway:
             "method": method,
             "payload": {"args": dict(args)},
         }
-        try:
-            response = self._client.post(
+
+        def post():
+            return self._client.post(
                 f"{self.base_url}/api/{method}",
                 headers={"content-type": "application/json"},
                 json=body,
                 timeout=self._timeout,
             )
+        try:
+            response = post()
+            if (
+                getattr(response, "status_code", None) == 401
+                and self._read_launch_token is not None
+                and method in {"agentPresets/list", "session/list", "session/projections", "session/page", "session/events"}
+            ):
+                self._authenticated_launch_token = None
+                self._refresh_launch_session()
+                response = post()
+        except DshGatewayError:
+            raise
         except Exception:
             raise DshGatewayError(
                 f"DSH {method} transport failed", outcome_unknown=outcome_sensitive
@@ -289,6 +334,25 @@ class DeepSeekHarnessWebGateway:
         values = projections.get("values")
         return values.get(key) if isinstance(values, Mapping) else None
 
+    def _with_session_projections(
+        self, row: Mapping[str, object],
+    ) -> Mapping[str, object]:
+        # A freshly imported 0.2.2 session has native history but no cached
+        # list hints. Ask the host to read its projections without resuming it.
+        if (
+            self.version != "0.2.2-rc.1"
+            or row.get("formatStatus") != "current"
+            or isinstance(self._projection_value(row, "agentPreset"), str)
+        ):
+            return row
+        session_id = row.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise DshGatewayError("DSH session list contains an invalid id")
+        projections = self._rpc("session/projections", {"request": {"sessionId": session_id}})
+        if isinstance(projections, Mapping) and projections.get("kind") == "sequenced":
+            return {**row, "projections": projections}
+        return row
+
     def list_sessions(
         self, profile: str, *, limit: int = 20
     ) -> tuple[dict[str, object], ...]:
@@ -296,7 +360,11 @@ class DeepSeekHarnessWebGateway:
         if profile not in available:
             raise DshGatewayError("DSH preset is not available")
         result: list[dict[str, object]] = []
-        for row in self._all_sessions():
+        for listed in self._all_sessions():
+            try:
+                row = self._with_session_projections(listed)
+            except DshGatewayError:
+                continue
             if self._projection_value(row, "agentPreset") != profile:
                 continue
             session_id = row.get("sessionId")
@@ -328,10 +396,11 @@ class DeepSeekHarnessWebGateway:
         )
 
     def _session_row(self, session_id: str) -> Mapping[str, object] | None:
-        return next(
+        row = next(
             (row for row in self._all_sessions() if row.get("sessionId") == session_id),
             None,
         )
+        return self._with_session_projections(row) if row is not None else None
 
     def _projection_seq(self, session_id: str) -> int:
         value = self._rpc(
@@ -565,6 +634,7 @@ class DeepSeekHarnessWebGateway:
     def _upload_attachment(
         self, session_id: str, attachment: BridgeAttachment
     ) -> str:
+        self._refresh_launch_session()
         url = (
             f"{self.base_url}/api/session/uploadFileBinary"
             f"?sessionId={quote(session_id, safe='')}"

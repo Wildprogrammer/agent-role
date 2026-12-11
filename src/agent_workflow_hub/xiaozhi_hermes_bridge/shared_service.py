@@ -14,6 +14,7 @@ from .binding_store import (
 )
 from .contracts import BridgeAttachment, BridgeConfig
 from .desktop_gateway import CompressionResult, CreatedSessionResult, SharedTurnResult
+from .hermes_webui_gateway import HermesWebUiGateway
 from .service import BridgeRejected
 
 
@@ -442,6 +443,7 @@ class SharedConversationService:
         voice_direct: bool = False,
         attachments: tuple[BridgeAttachment, ...] = (),
         on_progress: Callable[[str], None] | None = None,
+        operation_id: str | None = None,
     ) -> SharedTurnResult:
         with self._store.device_operation(device_id):
             return self._send_locked(
@@ -455,6 +457,7 @@ class SharedConversationService:
                 voice_direct=voice_direct,
                 attachments=attachments,
                 on_progress=on_progress,
+                operation_id=operation_id,
             )
 
     def _send_locked(
@@ -470,6 +473,7 @@ class SharedConversationService:
         voice_direct: bool = False,
         attachments: tuple[BridgeAttachment, ...] = (),
         on_progress: Callable[[str], None] | None = None,
+        operation_id: str | None = None,
     ) -> SharedTurnResult:
         binding = self._confirmed_binding(
             device_id=device_id,
@@ -486,6 +490,15 @@ class SharedConversationService:
         if len(clean_text) > self._config.max_input_chars:
             raise BridgeRejected("input exceeds max_input_chars")
         gateway = self._gateway(binding.host)
+        if isinstance(gateway, HermesWebUiGateway):
+            return gateway.send_to_session(
+                profile=binding.profile,
+                stored_session_id=binding.stored_session_id,
+                text=clean_text,
+                attachments=attachments,
+                on_progress=on_progress,
+                operation_id=operation_id,
+            )
         progress_args = (
             {"on_progress": on_progress} if on_progress is not None else {}
         )
@@ -512,7 +525,8 @@ class SharedConversationService:
         expected_profile: str,
         expected_stored_session_id: str,
         expected_revision: int,
-    ) -> None:
+        operation_id: str | None = None,
+    ) -> str:
         """Cancel only the exact in-flight bound turn represented by the snapshot."""
 
         binding = self._store.get(device_id)
@@ -525,7 +539,14 @@ class SharedConversationService:
             or binding.revision != expected_revision
         ):
             raise BridgeRejected("device binding changed before cancellation")
-        return self._gateway(binding.host).cancel_session(
+        gateway = self._gateway(binding.host)
+        if isinstance(gateway, HermesWebUiGateway):
+            return gateway.cancel_session(
+                profile=binding.profile,
+                stored_session_id=binding.stored_session_id,
+                operation_id=operation_id,
+            )
+        return gateway.cancel_session(
             profile=binding.profile,
             stored_session_id=binding.stored_session_id,
         )

@@ -41,6 +41,30 @@ managed server adapter imports the reviewed Gateway source through the bounded
 startup contract, while host communication runs through private loopback or
 stdio interfaces.
 
+## Linux host adapters
+
+The optional [Hermes WebUI](https://github.com/nesquena/hermes-webui) backend
+continues existing WebUI sessions. Run the WebUI with password authentication on
+loopback. Set these variables in the Gateway process environment:
+
+| Variable | Value |
+| --- | --- |
+| `HERMES_WEBUI_GATEWAY_ORIGIN` | Numeric loopback HTTP origin, for example `http://127.0.0.1:8787` |
+| `HERMES_WEBUI_GATEWAY_PASSWORD_FILE` | Absolute path to a private file containing the WebUI password |
+| `HERMES_WEBUI_GATEWAY_STATE_DIR` | Absolute path to a private, writable directory for cancellation receipts |
+
+Restrict access to the credential and receipt directory to the service user.
+Keep the Gateway Profile allowlist. Use a separate binding store when switching
+between Hermes backends. If no binding-store path is configured, the Gateway
+uses a separate file for WebUI bindings. Create sessions in Hermes WebUI before
+binding them in the Gateway. WebUI session compression is unsupported.
+With the WebUI origin unset, the Gateway uses Hermes Desktop discovery and
+authentication.
+
+A Linux supervisor can pass the current DeepSeek Harness Web launch credential
+through a private file. See [DeepSeek Harness compatibility](references/deepseek-harness-compatibility.md#credentials-and-upgrades)
+for the variable name and rotation behavior.
+
 ## Start here
 
 1. Read `SKILL.md` completely and validate this repository with an absolute

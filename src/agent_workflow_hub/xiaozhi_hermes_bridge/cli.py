@@ -20,6 +20,7 @@ from .desktop_gateway import (
     discover_desktop_gateway_backend,
 )
 from .dsh_web_gateway import DeepSeekHarnessWebGateway, DshGatewayError
+from .hermes_webui_gateway import HermesWebUiGateway
 from .shared_service import (
     ConversationGateway,
     LifecycleBindingError,
@@ -314,15 +315,33 @@ def _desktop_gateway(environment: Mapping[str, str]) -> HermesDesktopGateway:
     return HermesDesktopGateway(backend)
 
 
+def _hermes_gateway(config: BridgeConfig, environment: Mapping[str, str]) -> HermesDesktopGateway | HermesWebUiGateway:
+    webui_origin = environment.get("HERMES_WEBUI_GATEWAY_ORIGIN", "").strip()
+    if not webui_origin:
+        return _desktop_gateway(environment)
+    return HermesWebUiGateway(
+        origin=webui_origin,
+        password_file=Path(environment.get("HERMES_WEBUI_GATEWAY_PASSWORD_FILE", "")),
+        state_dir=Path(environment.get("HERMES_WEBUI_GATEWAY_STATE_DIR", "")),
+        timeout=config.request_timeout_seconds,
+    )
+
+
 def _shared_service(
     config: BridgeConfig,
     environment: Mapping[str, str],
     state_path: Path | None,
 ) -> SharedConversationService:
     path = state_path or default_binding_store_path(environment)
+    if (
+        state_path is None
+        and environment.get("HERMES_WEBUI_GATEWAY_ORIGIN", "").strip()
+        and not environment.get("XIAOZHI_HERMES_BINDING_STORE", "").strip()
+    ):
+        path = path.with_name("hermes-webui-bindings.json")
     gateways: dict[str, ConversationGateway] = {}
     try:
-        hermes_gateway = _desktop_gateway(environment)
+        hermes_gateway = _hermes_gateway(config, environment)
     except DesktopGatewayError:
         hermes_gateway = None
     try:
@@ -345,7 +364,24 @@ def _deepseek_gateway(
     dsh = config.deepseek_harness
     if dsh is None:
         return None
-    launch_token = environment.get(dsh.launch_token_env, "").strip()
+    launch_token: str | Callable[[], str] = environment.get(dsh.launch_token_env, "").strip()
+    token_file = environment.get(f"{dsh.launch_token_env}_FILE", "").strip()
+    if token_file:
+        path = Path(token_file)
+        if not path.is_absolute():
+            raise DshGatewayError("DSH launch token file must be absolute")
+
+        def read_launch_token() -> str:
+            try:
+                with path.open(encoding="utf-8") as handle:
+                    token = handle.read(4097)
+            except (OSError, UnicodeError):
+                raise DshGatewayError("DSH launch token file is unavailable") from None
+            if len(token) > 4096:
+                raise DshGatewayError("DSH launch token file is too large")
+            return token.strip()
+
+        launch_token = read_launch_token
     if not launch_token:
         return None
     return DeepSeekHarnessWebGateway(
@@ -428,7 +464,10 @@ def _handle_shared_request(
             expected_profile=request.profile,
             expected_stored_session_id=request.stored_session_id,
             expected_revision=request.binding_revision,
+            operation_id=request.operation_id,
         )
+        if cancellation_status == "idle":
+            raise BridgeRejected("the host has no active stream for this operation")
         return {
             **common,
             "status": cancellation_status,
@@ -540,6 +579,8 @@ def _handle_shared_request(
         send_args["attachments"] = request.attachments
     if on_progress is not None:
         send_args["on_progress"] = on_progress
+    if request.operation_id is not None:
+        send_args["operation_id"] = request.operation_id
     turn = service.send(**send_args)
     return {
         **common,
@@ -731,8 +772,12 @@ def main(
             _write_json(response, stream=stdout)
             return 0
         if args.command == "desktop-doctor":
-            gateway = _desktop_gateway(selected_environment)
-            backend = gateway.backend.describe("default")
+            gateway = _hermes_gateway(config, selected_environment)
+            backend = (
+                gateway.describe(config.default_profile)
+                if isinstance(gateway, HermesWebUiGateway)
+                else gateway.backend.describe("default")
+            )
             deepseek_report: dict[str, object] = {"configured": False}
             if config.deepseek_harness is not None:
                 try:

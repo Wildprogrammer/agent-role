@@ -518,6 +518,7 @@ class BridgeRequest:
     binding_revision: int | None = None
     attachments: tuple[BridgeAttachment, ...] = ()
     stream_progress: bool = False
+    operation_id: str | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, object]) -> BridgeRequest:
@@ -536,6 +537,7 @@ class BridgeRequest:
                 "binding_revision",
                 "attachments",
                 "stream_progress",
+                "operation_id",
             },
             name="bridge request",
         )
@@ -560,6 +562,13 @@ class BridgeRequest:
         host = value.get("host")
         binding_revision = value.get("binding_revision")
         raw_attachments = value.get("attachments")
+        operation_id = value.get("operation_id")
+        if "operation_id" in value and (
+            operation not in {"dispatch_bound_voice", "cancel_bound_voice"}
+            or not isinstance(operation_id, str)
+            or re.fullmatch(r"[a-f0-9]{32}", operation_id) is None
+        ):
+            raise BridgeContractError("operation_id must identify a bound voice turn")
         stream_progress = value.get("stream_progress", False)
         if "stream_progress" in value:
             stream_progress = _boolean(stream_progress, name="stream_progress")
@@ -870,6 +879,7 @@ class BridgeRequest:
             binding_revision=cast("int | None", binding_revision),
             attachments=attachments,
             stream_progress=cast(bool, stream_progress),
+            operation_id=cast("str | None", operation_id),
         )
 
 

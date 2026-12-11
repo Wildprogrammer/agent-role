@@ -29,6 +29,11 @@ launcher so it can capture the new token privately. Never derive a browser cooki
 from persisted signing secrets, retain launch URLs in logs, or stop an independently
 started Harness process without authorization.
 
+A service supervisor can set `<launch_token_env>_FILE` to an absolute credential
+file path and atomically replace the file after each Web startup. The gateway
+reads the current credential before DSH requests and exchanges it for a fresh
+session cookie when it changes. Keep that file in a private runtime directory.
+
 Preserve the same `dsh_home`, selected Preset, canonical session IDs and gateway
 bindings. Restarting can interrupt active turns and plugins; inspect the current
 process before deployment. Never reuse historical PIDs as shutdown instructions.

@@ -37,6 +37,7 @@ class FakeClient:
         idempotency_key: str | None = None,
         host: str | None = None,
         binding_revision: int | None = None,
+        operation_id: str | None = None,
     ) -> Mapping[str, object]:
         self.calls.append(
             {
@@ -51,6 +52,7 @@ class FakeClient:
                 "idempotency_key": idempotency_key,
                 "host": host,
                 "binding_revision": binding_revision,
+                **({"operation_id": operation_id} if operation_id is not None else {}),
             }
         )
         if operation == "switch_profile":
@@ -306,7 +308,15 @@ def test_bound_dispatch_retains_matching_frozen_binding() -> None:
     asyncio.run(exercise())
 
 
-def test_bound_dispatch_forwards_progress_and_uses_independent_cancel_client() -> None:
+@pytest.mark.parametrize("use_webui", [False, True])
+def test_bound_dispatch_forwards_progress_and_uses_independent_cancel_client(
+    monkeypatch: pytest.MonkeyPatch, use_webui: bool,
+) -> None:
+    if use_webui:
+        monkeypatch.setenv("HERMES_WEBUI_GATEWAY_ORIGIN", "http://127.0.0.1:8787")
+    else:
+        monkeypatch.delenv("HERMES_WEBUI_GATEWAY_ORIGIN", raising=False)
+
     class StreamingClient(FakeClient):
         def __init__(self) -> None:
             super().__init__()
@@ -345,7 +355,7 @@ def test_bound_dispatch_forwards_progress_and_uses_independent_cancel_client() -
                 on_progress=progress.append,
             )
         )
-        await dispatch.started.wait()
+        await asyncio.wait_for(dispatch.started.wait(), timeout=3)
 
         cancelled = await adapter.cancel_active_for_device(
             "stop-session", device_id="esp32-s3"
@@ -365,6 +375,12 @@ def test_bound_dispatch_forwards_progress_and_uses_independent_cancel_client() -
         assert [call["operation"] for call in control.calls] == [
             "cancel_bound_voice"
         ]
+        dispatch_call = next(call for call in dispatch.calls if call["operation"] == "dispatch_bound_voice")
+        if use_webui:
+            assert control.calls[0]["operation_id"] == dispatch_call["operation_id"]
+            assert len(dispatch_call["operation_id"]) == 32
+        else:
+            assert "operation_id" not in control.calls[0] and "operation_id" not in dispatch_call
         assert adapter._pending == {}
 
     asyncio.run(exercise())
