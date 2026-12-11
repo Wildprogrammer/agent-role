@@ -77,7 +77,8 @@
     "host": {
       "enum": [
         "hermes",
-        "deepseek-harness"
+        "deepseek-harness",
+        "workbuddy"
       ]
     },
     "mode": {
@@ -126,6 +127,10 @@
     }
   },
   "allOf": [
+    {
+      "if": {"properties": {"host": {"const": "workbuddy"}}},
+      "then": {"properties": {"host_options": {"type": "object", "maxProperties": 0}}}
+    },
     {
       "if": {
         "properties": {

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 _KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_HOSTS = frozenset(("hermes", "deepseek-harness"))
+_HOSTS = frozenset(("hermes", "deepseek-harness", "workbuddy"))
 _MODES = frozenset(("create", "update"))
 _SOURCE_KINDS = frozenset(("hub-workflow", "external-skill"))
 _COMPATIBILITY = frozenset(
@@ -396,7 +396,7 @@ class DeploymentRequest:
     agent_id: str
     display_name: str
     purpose: str
-    host: Literal["hermes", "deepseek-harness"]
+    host: Literal["hermes", "deepseek-harness", "workbuddy"]
     mode: Literal["create", "update"]
     primary_workflow: str
     related_workflows: tuple[SkillSelection, ...]
@@ -439,6 +439,8 @@ class DeploymentRequest:
             raise DeploymentContractError("host_options must be an object")
         if self.host != "hermes" and "weixin_switch" in frozen:
             raise DeploymentContractError("weixin_switch requires the Hermes host")
+        if self.host == "workbuddy" and frozen:
+            raise DeploymentContractError("WorkBuddy requires empty host_options")
         object.__setattr__(self, "host_options", frozen)
         collaborators = tuple(self.collaborators)
         if not all(type(item) is Collaborator for item in collaborators):
@@ -503,7 +505,7 @@ class DeploymentRequest:
             agent_id=cast(str, data["agent_id"]),
             display_name=cast(str, data["display_name"]),
             purpose=cast(str, data["purpose"]),
-            host=cast(Literal["hermes", "deepseek-harness"], data["host"]),
+            host=cast(Literal["hermes", "deepseek-harness", "workbuddy"], data["host"]),
             mode=cast(Literal["create", "update"], data["mode"]),
             primary_workflow=cast(str, data["primary_workflow"]),
             related_workflows=related,
@@ -617,7 +619,7 @@ class SkillSnapshot:
 
 @dataclass(frozen=True, kw_only=True)
 class HostFacts:
-    host: Literal["hermes", "deepseek-harness"]
+    host: Literal["hermes", "deepseek-harness", "workbuddy"]
     compatibility: str
     version: str | None
     target_root: str | None
@@ -641,7 +643,7 @@ class HostFacts:
     def from_mapping(cls, value: Mapping[str, object]) -> HostFacts:
         data = _mapping(value, {"host", "compatibility", "version", "target_root", "facts"})
         return cls(
-            host=cast(Literal["hermes", "deepseek-harness"], data["host"]),
+            host=cast(Literal["hermes", "deepseek-harness", "workbuddy"], data["host"]),
             compatibility=cast(str, data["compatibility"]),
             version=cast(str | None, data["version"]),
             target_root=cast(str | None, data["target_root"]),

@@ -1,10 +1,10 @@
 ---
 name: agent-workflow-hub
 description: Use when an Agent needs to discover, prepare, diagnose, run, update, or clean portable workflows in this repository.
-compatibility: Registered through Codex, OpenClaw, Claude Code, Hermes, or OpenCode adapters.
+compatibility: Registered through Codex, OpenClaw, Claude Code, Hermes, OpenCode, or WorkBuddy adapters.
 metadata:
   spec-version: "1.0"
-  supported-hosts: '["codex","openclaw","claude-code","hermes","opencode"]'
+  supported-hosts: '["codex","openclaw","claude-code","hermes","opencode","workbuddy"]'
 ---
 
 # Agent Workflow Hub
@@ -78,6 +78,10 @@ The rows below are catalogued workflows. Dynamic validation determines their cur
 | `mobile-device-automation` | Catalogued workflow. Explore Android devices through agent-device or the optional ESP32 HID MCP, and compose Android automation with semantic and conditional Airtest components. |
 | `esp32-android-input` | Catalogued workflow. Use the upstream Android workbench and stdio MCP for authorized ADB screenshots and selected ESP32 HID input, independently or with mobile-device-automation. |
 | `agent-session-gateway` | Catalogued workflow. Bind Lingxi/Xiaozhi, XiaoAi, and future bounded channels to one explicit Hermes or DeepSeek Harness session without copying or merging host history; provide confirmation, deduplication, attachments, optional device controls, and a pinned Xiaozhi server adapter. |
+
+## WorkBuddy
+
+在 WorkBuddy 的本地任务中选中本仓库作为工作目录，从技能选择器调用 `agent-workflow-hub`。入口、权限与验证范围见 [WorkBuddy 适配器](adapters/workbuddy/ADAPTER.md)。
 
 ## Prepare / bootstrap
 

@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import cast
+from uuid import uuid4
 
 from agent_workflow_hub.frontmatter import parse_markdown
 
@@ -27,6 +28,7 @@ from .filesystem import MANAGED_MARKER, TransactionOutcomeUnknown, _atomic_repla
 from .hosts.base import ApplyContext, FinalizeContext, HostAdapter, VerifyContext
 from .hosts.deepseek_harness import DeepSeekHarnessAdapter
 from .hosts.hermes import HermesAdapter
+from .hosts.workbuddy import WorkBuddyAdapter, workbuddy_marker
 from .planning import build_deployment_plan, planned_manifest
 from .rendering import render_deployment_preview, render_persona
 from .runner import CommandRunner
@@ -92,6 +94,8 @@ class DeploymentService:
             return HermesAdapter(runner, staging_root=staging_root)
         if request.host == "deepseek-harness":
             return DeepSeekHarnessAdapter(runner)
+        if request.host == "workbuddy":
+            return WorkBuddyAdapter(staging_root)
         raise DeploymentServiceError(f"unsupported host: {request.host}")
 
     @staticmethod
@@ -136,10 +140,18 @@ class DeploymentService:
             if missing:
                 facts = replace(facts, compatibility="compatible_not_runnable", facts={
                     **facts.facts, "missing_mcp_workflows": missing,
-                    "guidance": ["所选工作流声明了 MCP 入口；按所属 Skill 补充 mcp_servers 接入映射后重新预览。"],
+                    "guidance": [
+                        "所选工作流声明了 MCP 入口；WorkBuddy 自动部署目前支持本地技能。"
+                        if request.host == "workbuddy"
+                        else "所选工作流声明了 MCP 入口；按所属 Skill 补充 mcp_servers 接入映射后重新预览。"
+                    ],
                 })
+        if request.host == "workbuddy" and request.runtime is None:
+            facts = replace(facts, facts={**facts.facts, "hub_root": str(hub_root)})
         runtime = None
-        if request.runtime is not None:
+        if request.runtime is not None and (
+            request.host != "workbuddy" or facts.compatibility == "conditional"
+        ):
             runtime = plan_runtime(hub_root, request, source_snapshots)
             if facts.target_root:
                 target, release = Path(facts.target_root), Path(runtime["destination"])
@@ -148,6 +160,9 @@ class DeploymentService:
             facts = replace(facts, facts={**facts.facts, "runtime": runtime})
         persona = render_persona(request, snapshots, facts)
         writes = adapter.plan_writes(request, snapshots, persona, facts)
+        if request.host == "workbuddy" and writes:
+            marker = next(write for write in writes if write.parameters.get("payload_kind") == "marker")
+            facts = replace(facts, facts={**facts.facts, "managed_marker_sha256": marker.content_sha256})
         if runtime is not None and writes:
             runtime_description = (
                 "准备独立运行副本：系统 Python 加副本本地依赖，验证成功后才切换宿主；旧版本保留"
@@ -230,6 +245,8 @@ class DeploymentService:
 
     @staticmethod
     def _marker_payload(plan: DeploymentPlan) -> bytes:
+        if plan.request.host == "workbuddy":
+            return workbuddy_marker(plan.request, plan.snapshots, plan.persona_sha256)
         return _json_bytes(
             {
                 "schema_version": plan.request.schema_version,
@@ -350,9 +367,12 @@ class DeploymentService:
                 "deployment plan changed since preview; generate and confirm a new preview"
             )
 
-        applying = replace(original, status="applying", updated_at=_now())
+        confirmed = planned_manifest(plan) if plan.request.host == "workbuddy" else original
+        applying = replace(confirmed, status="applying", updated_at=_now())
         self._write_manifest(manifest_path, applying)
         backup_root = staging_root / "backups" / plan.plan_sha256
+        if plan.request.host == "workbuddy":
+            backup_root = staging_root / "backups" / uuid4().hex
         try:
             if plan.request.runtime is not None:
                 prepare_runtime(plan.host_facts.facts["runtime"])

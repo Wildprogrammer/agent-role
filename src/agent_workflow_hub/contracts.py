@@ -746,8 +746,12 @@ def validate_capability(
     _validate_capability_fields(frontmatter)
 
     hosts = frontmatter["hosts"]
-    if not isinstance(hosts, Mapping) or set(hosts) != CAPABILITY_HOSTS:
-        raise ContractError("hosts must be an exact five-host matrix")
+    # Existing capability contracts predate WorkBuddy. Missing WorkBuddy
+    # evidence is reported as unverified until a capability declares it.
+    if not isinstance(hosts, Mapping) or set(hosts) not in (
+        CAPABILITY_HOSTS - {"workbuddy"}, CAPABILITY_HOSTS,
+    ):
+        raise ContractError("hosts must include the five-host baseline and may declare WorkBuddy")
     if not all(
         isinstance(state, str) and state in CAPABILITY_HOST_STATES
         for state in hosts.values()

@@ -5,3 +5,11 @@ __pycache__/
 *.egg-info/
 workspace/
 workflows/*/outputs/
+
+# WorkBuddy keeps local workspace state outside Git.
+/.workbuddy/*
+!/.workbuddy/skills/
+/.workbuddy/skills/*
+!/.workbuddy/skills/agent-workflow-hub/
+/.workbuddy/skills/agent-workflow-hub/*
+!/.workbuddy/skills/agent-workflow-hub/SKILL.md

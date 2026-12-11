@@ -117,6 +117,24 @@ def render_persona(
         f"{runtime_text}"
         f"{collaboration_text}"
     )
+    if request.host == "workbuddy" and host_facts and host_facts.target_root:
+        target = Path(host_facts.target_root)
+        primary = target / "references" / "skills" / request.primary_workflow / "SKILL.md"
+        snapshots_root = primary.parent.parent
+        hub_root = host_facts.facts.get("hub_root")
+        reference_runtime = f"引用式运行的 Hub 根目录为 {hub_root}。\n" if hub_root else ""
+        description = json.dumps(
+            "按固定的工作流快照执行此专用任务。"
+            + " ".join(request.purpose.split())[:350],
+            ensure_ascii=False,
+        )
+        persona = (
+            f"---\nname: {request.agent_id}\ndescription: {description}\n---\n\n"
+            f"先完整读取主工作流快照 {primary}。"
+            f"其他选定 Skill 位于 {snapshots_root}，按需读取对应的 SKILL.md。"
+            "使用本技能的固定副本理解工作流步骤。\n"
+            f"{reference_runtime}\n{persona}"
+        )
     switch = parse_weixin_switch_request(request)
     switch_facts = host_facts.facts.get("weixin_switch") if host_facts else None
     if (

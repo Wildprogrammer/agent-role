@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Set
 
 PROJECT_HOSTS = frozenset(
-    {"codex", "openclaw", "claude-code", "hermes", "opencode"}
+    {"codex", "openclaw", "claude-code", "hermes", "opencode", "workbuddy"}
 )
 VERIFIED = frozenset({"verified"})
 

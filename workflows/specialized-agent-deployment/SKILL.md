@@ -1,10 +1,10 @@
 ---
 name: specialized-agent-deployment
-description: Use when one existing primary workflow and explicitly selected supporting Skills must be assembled as a fixed-snapshot task-specific Agent for an existing Hermes or DeepSeek Harness host.
-compatibility: Agent Workflow Hub spec 1.0; supports existing Hermes Profiles and DeepSeek Harness Web user Presets without installing or upgrading either host.
+description: Use when one existing primary workflow and explicitly selected supporting Skills must be assembled as a fixed-snapshot task-specific Agent for an existing Hermes, DeepSeek Harness, or WorkBuddy host.
+compatibility: Agent Workflow Hub spec 1.0; supports existing Hermes Profiles, DeepSeek Harness Web user Presets, and WorkBuddy local workspace Skills.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.7.0"
+  workflow-version: "0.8.0"
   display-name: "Specialized Agent Deployment"
   execution-modes: '["single-agent"]'
   no-multi-agent-fallback: "serial"
@@ -15,16 +15,16 @@ metadata:
   config-templates: '{}'
   config-requirements: '{}'
   entrypoints: '{"preview":"python <HUB_ROOT>/workflows/specialized-agent-deployment/scripts/specialized_agent_deployment.py preview --hub-root <HUB_ROOT> --request <ABSOLUTE_JSON>","apply":"python <HUB_ROOT>/workflows/specialized-agent-deployment/scripts/specialized_agent_deployment.py apply --hub-root <HUB_ROOT> --manifest <ABSOLUTE_JSON> --confirmed-plan-sha256 <SHA256>","verify":"python <HUB_ROOT>/workflows/specialized-agent-deployment/scripts/specialized_agent_deployment.py verify --hub-root <HUB_ROOT> --manifest <ABSOLUTE_JSON>"}'
-  supported-hosts: '["codex","openclaw","claude-code","hermes","opencode"]'
+  supported-hosts: '["codex","openclaw","claude-code","hermes","opencode","workbuddy"]'
 ---
 
 # 专用 Agent 部署
 
 ## 用途与触发条件
 
-把一个已有主工作流、主工作流正文明确需要且本次选中的关联工作流，以及用户点名的辅助 Skill，固定为一个特定事务 Agent。首版部署目标只有既有 Hermes Profile 和 DeepSeek Harness Web 用户 Preset。
+把一个已有主工作流、主工作流正文明确需要且本次选中的关联工作流，以及用户点名的辅助 Skill，固定为一个特定事务 Agent。部署目标包括既有 Hermes Profile、DeepSeek Harness Web 用户 Preset 和 WorkBuddy 工作区技能。
 
-本工作流只拥有组合选择、快照绑定、部署状态和一次部署确认。各工作流仍拥有自己的业务步骤；Hermes 与 DeepSeek Harness 适配器拥有各自发现、写入和验证协议。不得复制主流程步骤，不得把宿主协议改写到本 Skill 中。
+本工作流只拥有组合选择、快照绑定、部署状态和一次部署确认。各工作流仍拥有自己的业务步骤；各宿主适配器拥有自己的发现、写入和验证协议。不得复制主流程步骤，不得把宿主协议改写到本 Skill 中。
 
 ## 非目标
 
@@ -33,6 +33,8 @@ metadata:
 ## 输入
 
 使用符合 `references/deployment-request.schema.json` 的绝对 JSON 文件。请求明确给出 Agent 身份、用途、宿主、create/update 模式、主工作流、关联工作流、辅助 Skill、工作目录、外置配置引用和宿主选项。
+
+WorkBuddy 使用已有本地工作目录和空的 host_options。部署后通过工作区技能调用固定快照与人设。具体请求格式、支持范围与验证见 [WorkBuddy 部署](references/workbuddy.md)。
 
 需要 Agent 间协作时，使用可选 `collaborators` 显式声明对端 Agent、对端工作流、本地角色、能力和传输方式。结构化协作者请求支持两种 Hermes 传输：`hermes-bot-mode` 走 Hermes Desktop Bot Mode canonical `Bot Chat` 的内建 `message_agent`；`hermes-api-server` 仅供 `local_role=consumer`，并要求 Hermes >= 0.21.0，在微信/网关等无 `message_agent` 的会话中通过对端 Profile 的本机 api_server Runs API 做异步咨询。按 [Hermes 部署说明](references/hermes.md) 在 consumer Profile 的 `.env` 配置密钥，并在 `terminal.env_passthrough` 放行 `api_server_key_env` 指定的变量名。API 地址只允许回环 HTTP，路径必须精确为 `/p/<agent_id>`。两者共用同一 `ANSWERED/NEED_USER/CONFLICT` 三态协议。
 
@@ -64,13 +66,13 @@ Hermes 可选 `host_options.weixin_switch` 为 Profile 的 `SOUL.md` 写入微�
 
 ### 部署入口与依赖收集
 
-部署入口 `scripts/specialized_agent_deployment.py` 调用 Hub 的 `agent_workflow_hub.specialized_agent_deployment` 包，需要项目支持的 Python、可导入的配套 Hub 包及其 `pyproject.toml` 声明的依赖。完整 Hub 中脚本会定位 `src`；单独的 Skill 快照不包含该实现。用实际解释器检查脚本 `--help` 和包位置，再按目标宿主适配文档检查已准备的 Hermes 或 DeepSeek Harness 运行时。preview 会产生预览文件，不把它当成无写入 doctor。
+部署入口 `scripts/specialized_agent_deployment.py` 调用 Hub 的 `agent_workflow_hub.specialized_agent_deployment` 包，需要项目支持的 Python、可导入的配套 Hub 包及其 `pyproject.toml` 声明的依赖。完整 Hub 中脚本会定位 `src`；单独的 Skill 快照不包含该实现。用实际解释器检查脚本 `--help` 和包位置，再按目标宿主适配文档检查已准备的目标宿主环境。preview 会产生预览文件，不把它当成无写入 doctor。
 
 对显式选中的工作流，以及复合流程声明且本次实际使用的子流程，读取各自 Skill 的依赖章节和其引用的 capability/安装说明。不能只看 `required-capabilities`：空列表仍可能依赖 Hub 源码包、宿主原生工具或上游工作流。区分三类条件：基础必需、选用分支才需、已有替代路线；不安装未选用的模型、CLI 或服务。
 
 在现有预览/交付说明中记录实际解释器与包来源、入口/资产路径、宿主工具接入、检查结果及未验证范围，不新增依赖 YAML 或额外确认门，也不记录凭据值。CLI/库验证实际命令或导入，MCP 验证完整握手、工具发现以及目标 Agent 内的只读调用，纯 Skill 验证宿主读取所需材料的能力；不能把三者混作同一种检查。能复用且环境未变的证据直接复用，安装与宿主写入仍按已有部署计划和授权执行。
 
-要求 Hub 校验通过、所有显式选择的 Skill 可完整快照，并且目标 Hermes 或 DeepSeek Harness 已由用户准备。先只读发现版本、目标状态和所需功能；不满足前提时保持 guidance_only 或 compatible_not_runnable。
+要求 Hub 校验通过、所有显式选择的 Skill 可完整快照，并且目标宿主已由用户准备。先只读发现版本、目标状态和所需功能；不满足前提时保持 guidance_only 或 compatible_not_runnable。
 
 主 Agent 还须读取所选工作流自己的运行依赖、入口与配置要求，分别检查运行环境、服务可启动性和目标 Agent 的工具可见性。不得把 Skill 快照齐全视为依赖就绪，也不新增重复的依赖 YAML。选择 `jenkins-operations` 时，按该 Skill 引用的运行依赖与接入验证执行三层检查；Jenkins 协议仍由 Jenkins 工作流拥有，宿主映射由适配器拥有。
 
@@ -98,7 +100,7 @@ preview 只写 Hub 输出和 staging。用户确认后，apply 只执行预览�
 
 ## 失败恢复
 
-静态、发现和行为验证分别记录。Hermes 在 apply 后运行禁止工具调用的最小身份冒烟；DeepSeek Harness 缺少人工 Web 行为证据时必须是 `partially_verified`，不得伪造完整通过。
+静态、发现和行为验证分别记录。Hermes 在 apply 后运行禁止工具调用的最小身份冒烟；DeepSeek Harness 缺少人工 Web 行为证据时以及 WorkBuddy 仅完成文件回读时，必须是 `partially_verified`，不得伪造完整通过。
 
 核心部署事务与 Hermes 完整启用事务状态独立。启用失败只回滚模型、`.env`、目标平台禁用和活动 Gateway 路由，不删除已经部署的 Profile、Skills 或 Persona；不追加确认。结果为 `outcome_unknown` 时只报告并回读对账，不自动重放、覆盖或删除。源、宿主事实或计划漂移会使旧确认失效。
 

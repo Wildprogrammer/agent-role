@@ -47,7 +47,7 @@ class FinalizeContext:
 
 
 class HostAdapter(Protocol):
-    kind: Literal["hermes", "deepseek-harness"]
+    kind: Literal["hermes", "deepseek-harness", "workbuddy"]
 
     def discover(self, request: DeploymentRequest) -> HostFacts: ...
 
@@ -68,7 +68,7 @@ class HostAdapter(Protocol):
 
 def guidance_host_facts(
     *,
-    host: Literal["hermes", "deepseek-harness"],
+    host: Literal["hermes", "deepseek-harness", "workbuddy"],
     compatibility: Literal["missing", "unverified", "compatible_not_runnable"],
     version: str | None,
     target_root: Path | None,

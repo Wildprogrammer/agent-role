@@ -34,7 +34,7 @@ def test_workflow_declares_exact_contract() -> None:
     contract = validate_skill(SKILL_PATH, frontmatter, body)
 
     assert contract.name == "specialized-agent-deployment"
-    assert contract.metadata["workflow-version"] == "0.7.0"
+    assert contract.metadata["workflow-version"] == "0.8.0"
     assert json.loads(contract.metadata["required-capabilities"]) == []
     assert "roles" not in contract.metadata
     assert json.loads(contract.metadata["entrypoints"]) == EXPECTED_ENTRYPOINTS
@@ -44,6 +44,7 @@ def test_workflow_declares_exact_contract() -> None:
         "claude-code",
         "hermes",
         "opencode",
+        "workbuddy",
     ]
     assert "Hermes Profile" in body
     assert "DeepSeek Harness Web 用户 Preset" in body
@@ -113,6 +114,7 @@ def test_request_schema_is_closed_and_limits_supported_hosts() -> None:
     assert schema["properties"]["host"]["enum"] == [
         "hermes",
         "deepseek-harness",
+        "workbuddy",
     ]
     assert set(schema["required"]) == set(schema["properties"]) - {
         "runtime",
@@ -154,7 +156,12 @@ def test_request_schema_is_closed_and_limits_supported_hosts() -> None:
 def test_weixin_switch_schema_is_available_only_for_hermes() -> None:
     schema_path = WORKFLOW_ROOT / "references" / "deployment-request.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    hermes_options = schema["allOf"][0]["then"]["properties"]["host_options"]
+    host_options = {
+        rule["if"]["properties"]["host"]["const"]: rule["then"]["properties"]["host_options"]
+        for rule in schema["allOf"]
+    }
+    hermes_options = host_options["hermes"]
+    assert host_options["workbuddy"]["maxProperties"] == 0
     assert hermes_options["properties"]["weixin_switch"] == {
         "$ref": "#/$defs/weixinSwitch"
     }
@@ -162,7 +169,7 @@ def test_weixin_switch_schema_is_available_only_for_hermes() -> None:
     assert switch["additionalProperties"] is False
     assert switch["required"] == ["script_path"]
     assert set(switch["properties"]) == {"script_path"}
-    dsh_options = schema["allOf"][1]["then"]["properties"]["host_options"]
+    dsh_options = host_options["deepseek-harness"]
     assert "weixin_switch" not in dsh_options["properties"]
 
 
