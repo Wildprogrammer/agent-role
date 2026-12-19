@@ -1,12 +1,14 @@
 # DeepSeek Harness Web 用户 Preset 适配范围
 
-当前支持 DeepSeek Harness `0.2.1-rc.5` 与 `0.2.2-rc.1` Web Profile。发现阶段核对已安装包版本、Web bundles 和对应版本的 `dsh-web-app/presets/standard.patch.yml` 摘要。支持官方默认配置及显式设置 `patchReload: live` 的配置。`0.1.2-alpha.2` 和 `0.1.5-rc.2` 仍走兼容路径，并要求 `runtime_root` 和源码及构建证据。
+当前支持 DeepSeek Harness `0.2.1-rc.5`、`0.2.2-rc.1` 和 `0.3.0-rc.4` Web Profile。发现阶段核对已安装包版本、Web bundles 和对应版本的 `dsh-web-app/presets/standard.patch.yml` 摘要。支持官方默认配置及显式设置 `patchReload: live` 的配置。`0.1.2-alpha.2` 和 `0.1.5-rc.2` 仍走兼容路径，并要求 `runtime_root` 和源码及构建证据。
 
-0.2 使用 `@deepseek-ai/dsh-agent-preset`（单数）声明。Hub 在 `${DSH_HOME}/.agent-presets/<agent-id>/` 保存固定 Skill 快照、渲染后的 `preset.patch.yml` 和管理标记，并在 Web Profile 的 `cordis.patch.yml` 中维护对应的 `preset-<agent-id>`。混合版本或模板摘要漂移时返回 `unverified`。同名冲突或共享条目与受管副本不一致时拒绝规划。共享 patch 的前置摘要和目标摘要进入 plan SHA。apply 期间请勿在 DSH Web 编辑器中同步保存该 Profile。
+0.2 和 0.3 RC4 使用 `@deepseek-ai/dsh-agent-preset`（单数）声明。Hub 在 `${DSH_HOME}/.agent-presets/<agent-id>/` 保存固定 Skill 快照、渲染后的 `preset.patch.yml` 和管理标记，并在 Web Profile 的 `cordis.patch.yml` 中维护对应的 `preset-<agent-id>`。混合版本或模板摘要漂移时返回 `unverified`。同名冲突或共享条目与受管副本不一致时拒绝规划。共享 patch 的前置摘要和目标摘要进入 plan SHA。apply 期间请勿在 DSH Web 编辑器中同步保存该 Profile。
+
+RC4 通过 Web Profile 已有的 DSH 包定位运行时。通过 npx 启动的独立安装若没有共享包入口，在部署请求中填写 `host_options.dsh_cli_entry`，指向所用安装中 `@deepseek-ai/dsh/lib/bin.js` 的绝对路径。会话目录仍通过 `dsh_home` 指定。适配器从该安装读取标准模板、预设、定时和 MCP 依赖，并检查精确版本及模板摘要。使用 MCP 时，若 Web Profile 显式声明并安装了自己的 MCP 客户端，也核对这份客户端的包名和版本。RC4 的 Node.js 要求为 `^24.22.3 || >=26.13.1`。
 
 `0.2.2-rc.1` 由 `@deepseek-ai/dsh-tool-subagent-control` 根入口注册 `list_agents`。如果旧 Preset 仍指向已移除的 `@deepseek-ai/dsh-tool-subagent-control/list-agents`，删除这一插件条目并保留根入口，随后重新加载 Preset。该版本的子 Agent 工具也移除了 `persona` 和 `toolFilter` 字段。需要固定委派目标时，先把 Persona 和工具配置放进目标 Preset，再用 `agentPreset` 选择。
 
-`host_options.schedule: {"enabled": true}` 是可选能力开关。启用时 Preset 保留 `dsh-time-context` 与 `dsh-tool-schedule`，从而向该 Agent 暴露新版 `schedule_create/list/update/delete`；缺省或 `false` 时不挂载这两项。该开关只赋予模型管理提醒的能力，不替用户创建具体提醒，也不修改宿主级 `storages/schedule.json`。
+`host_options.schedule: {"enabled": true}` 启用 Preset 的 `dsh-time-context` 与 `dsh-tool-schedule`。RC4 实测提供 `schedule_create`、`schedule_list`、`schedule_view` 和 `schedule_edit`。关闭或省略此项时移除这两个插件。提醒由用户后续的请求创建，部署仅配置工具。
 
 ```json
 {"host_options":{"dsh_home":"<ABSOLUTE_DSH_HOME>","profile":"web","schedule":{"enabled":true}}}
@@ -16,11 +18,11 @@
 
 构建产物缺失但源码与实际 Profile 契约精确匹配时返回 `compatible_not_runnable`，提示用户按官方文档在工作流外准备现有 runtime。源码、Profile 包、Persona Schema、模板或 Web Profile 不匹配时不写用户 Preset。
 
-旧版可运行时在 `${DSH_HOME}/.agent-presets/<agent-id>/` 创建或更新受管理的 `agent.cordis.yml`、`preset.yml`、`skills/` 和管理标记；0.2 使用前述 `preset.patch.yml` 与共享 Profile 中的受管单条注册。独立部署另在预览指定的新版本目录创建[独立运行副本](standalone-runtime.md)。不修改标准模板或全局默认 Preset。update 只接受匹配管理标记的既有目标。
+旧版可运行时在 `${DSH_HOME}/.agent-presets/<agent-id>/` 创建或更新受管理的 `agent.cordis.yml`、`preset.yml`、`skills/` 和管理标记。0.2 和 0.3 RC4 使用前述 `preset.patch.yml` 与共享 Profile 中的受管单条注册。独立部署另在预览指定的新版本目录创建[独立运行副本](standalone-runtime.md)。不修改标准模板或全局默认 Preset。update 只接受匹配管理标记的既有目标。
 
 Web 行为验证需要用户选择该 Preset 后执行固定无工具提示，并提供 session id、preset id、prompt SHA、response SHA 和解析结果。证据缺失时状态必须保持 `partially_verified`。
 
-在 `0.2.2-rc.1` 中，Persona 应使用内置工作目录上下文。部署规划会拒绝废弃的 `{{cwd}}` 变量。热加载能更新 Preset 注册表，已挂载的会话仍可能使用旧配置。修复后请在原会话验证下一轮。如需冷加载，待活跃回合结束后按受管流程重启宿主。
+在 `0.2.2-rc.1` 和 `0.3.0-rc.4` 中，Persona 应使用内置工作目录上下文。部署规划会拒绝废弃的 `{{cwd}}` 变量。热加载能更新 Preset 注册表，已挂载的会话仍可能使用旧配置。修复后请在原会话验证下一轮。如需冷加载，待活跃回合结束后按受管流程重启宿主。
 
 验证受管 Preset 时按 YAML 节点、标签和值比较。引号、注释或字段顺序等格式差异不影响结果；实际内容漂移仍会阻止验证。
 

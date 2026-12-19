@@ -34,6 +34,7 @@ from ..runner import CommandRunner
 from ..sources import SourceSnapshotError, snapshot_skill
 from .base import ApplyContext, FinalizeContext, HostApplyResult, VerifyContext
 from .deepseek_harness_v2 import (
+    DSH_RC4_VERSION,
     DSH_V2_STANDARD_PATCH_SHA256_BY_VERSION,
     DeepSeekHarnessV2Error,
     extract_v2_preset,
@@ -363,13 +364,14 @@ class DeepSeekHarnessAdapter:
         }
 
     @staticmethod
-    def _options(request: DeploymentRequest) -> tuple[Path, Path | None, bool]:
+    def _options(request: DeploymentRequest) -> tuple[Path, Path | None, bool, Path | None]:
         options = request.host_options
         required = {"dsh_home", "profile"}
-        allowed = required | {"runtime_root", "mcp_servers", "schedule"}
+        allowed = required | {"runtime_root", "mcp_servers", "schedule", "dsh_cli_entry"}
         if not required <= set(options) or set(options) - allowed or options.get("profile") != "web":
             raise DeepSeekHarnessAdapterError(
-                "DeepSeek host_options require dsh_home and profile=web; optional runtime_root, mcp_servers, schedule"
+                "DeepSeek host_options require dsh_home and profile=web. "
+                "Optional: runtime_root, mcp_servers, schedule, dsh_cli_entry."
             )
         dsh_home = Path(cast(str, options["dsh_home"]))
         runtime_value = options.get("runtime_root")
@@ -387,13 +389,29 @@ class DeepSeekHarnessAdapter:
             raise DeepSeekHarnessAdapterError(
                 "DeepSeek schedule must be the closed object {enabled: boolean}"
             )
-        return dsh_home, runtime_root, cast(bool, schedule["enabled"])
+        cli_entry = None
+        if "dsh_cli_entry" in options:
+            value = options["dsh_cli_entry"]
+            if not isinstance(value, str):
+                raise DeepSeekHarnessAdapterError("dsh_cli_entry must be an absolute file path")
+            cli_entry = Path(value)
+            if (
+                not cli_entry.is_absolute()
+                or cli_entry.parts[-4:] != ("@deepseek-ai", "dsh", "lib", "bin.js")
+                or not cli_entry.is_file()
+                or cli_entry.is_symlink()
+            ):
+                raise DeepSeekHarnessAdapterError(
+                    "dsh_cli_entry must point to the installed @deepseek-ai/dsh/lib/bin.js"
+                )
+        return dsh_home, runtime_root, cast(bool, schedule["enabled"]), cli_entry
 
     def _discover_v2(
         self,
         request: DeploymentRequest,
         *,
         dsh_home: Path,
+        dsh_package: Path,
         version: str,
         schedule_enabled: bool,
         servers: tuple[dict[str, object], ...],
@@ -402,11 +420,11 @@ class DeepSeekHarnessAdapter:
         profile_path = dsh_home / "profiles/web/package.json"
         profile_patch = dsh_home / "profiles/web/cordis.patch.yml"
         standard_patch = profile_modules / "dsh-web-app/presets/standard.patch.yml"
-        dsh_package = profile_modules / "dsh/package.json"
         try:
             resolved_package_root = dsh_package.resolve(strict=True).parent.parent
         except OSError:
             resolved_package_root = None
+        requires_preset_packages = version in {"0.2.2-rc.1", DSH_RC4_VERSION}
         packages = [
             "dsh",
             "dsh-base",
@@ -417,7 +435,7 @@ class DeepSeekHarnessAdapter:
             "dsh-tool-skill",
             *(
                 ("dsh-agent-preset", "dsh-agent-preset-registry", "dsh-tool-subagent-control")
-                if version == "0.2.2-rc.1"
+                if requires_preset_packages
                 else ()
             ),
             *(("dsh-time-context", "dsh-tool-schedule") if schedule_enabled else ()),
@@ -425,19 +443,21 @@ class DeepSeekHarnessAdapter:
         ]
         web_modules = dsh_home / "profiles/web/node_modules/@deepseek-ai"
         package_paths = {}
-        for name in packages:
-            candidates = (
-                profile_modules / name / "package.json",
-                web_modules / name / "package.json",
-                *(
-                    (resolved_package_root / name / "package.json",)
-                    if resolved_package_root is not None
-                    else ()
-                ),
-            )
-            package_paths[name] = next(
-                (path for path in candidates if path.is_file()), candidates[0]
-            )
+        if version == DSH_RC4_VERSION:
+            # The Web profile may retain dependencies from an older install.
+            # Anchor the in-box packages to the resolved official CLI package.
+            package_root = resolved_package_root or profile_modules
+            package_paths = {name: package_root / name / "package.json" for name in packages}
+            standard_patch = package_paths["dsh-web-app"].parent / "presets/standard.patch.yml"
+        else:
+            roots = (profile_modules, web_modules)
+            if resolved_package_root is not None:
+                roots += (resolved_package_root,)
+            for name in packages:
+                candidates = [root / name / "package.json" for root in roots]
+                package_paths[name] = next(
+                    (path for path in candidates if path.is_file()), candidates[0]
+                )
         required = (profile_path, profile_patch, standard_patch, *package_paths.values())
         missing = [str(path) for path in required if not path.is_file()]
         target_root = dsh_home / ".agent-presets" / request.agent_id
@@ -450,17 +470,37 @@ class DeepSeekHarnessAdapter:
                 facts={
                     "generation": "profile-v2",
                     "missing_evidence": missing,
-                    "guidance": ["请先完成 DeepSeek Harness 0.2 Web Profile 安装。"],
+                    "guidance": [f"请先完成 DeepSeek Harness {version} Web Profile 安装。"],
                 },
             )
-        versions = {
-            name: cast(str | None, read_json_object(path).get("version"))
+        profile = read_json_object(profile_path)
+        if version == DSH_RC4_VERSION and servers:
+            # RC4 lets explicitly installed Web Profile dependencies override
+            # plugins not supplied by a bundle, including its MCP client.
+            local_mcp = web_modules / "dsh-mcp-client/package.json"
+            if local_mcp.is_file() and any(
+                isinstance(section, Mapping) and "@deepseek-ai/dsh-mcp-client" in section
+                for section in (
+                    profile.get("dependencies"),
+                    profile.get("optionalDependencies"),
+                    profile.get("peerDependencies"),
+                )
+            ):
+                package_paths["dsh-mcp-client"] = local_mcp
+
+        manifests = {
+            name: read_json_object(path)
             for name, path in package_paths.items()
         }
+        versions = {name: cast(str | None, data.get("version")) for name, data in manifests.items()}
         package_versions_ok = all(value == version for value in versions.values())
+        if version == DSH_RC4_VERSION:
+            package_versions_ok = package_versions_ok and all(
+                data.get("name") == f"@deepseek-ai/{name}"
+                for name, data in manifests.items()
+            )
         standard_sha = _sha256(_stable_bytes(standard_patch))
         expected_standard_sha = DSH_V2_STANDARD_PATCH_SHA256_BY_VERSION.get(version)
-        profile = read_json_object(profile_path)
         dsh = profile.get("dsh")
         profile_config = dsh.get("profile") if isinstance(dsh, Mapping) else None
         bundles = profile_config.get("bundles", []) if isinstance(profile_config, Mapping) else []
@@ -480,8 +520,8 @@ class DeepSeekHarnessAdapter:
             and patch_reload in (None, "live")
         )
         subagent_control_root_available = True
-        if version == "0.2.2-rc.1":
-            exports = read_json_object(package_paths["dsh-tool-subagent-control"]).get("exports")
+        if requires_preset_packages:
+            exports = manifests["dsh-tool-subagent-control"].get("exports")
             # In 0.2.2 list_agents is registered by the package root. The old
             # /list-agents subpath is intentionally absent and must not be a gate.
             subagent_control_root_available = isinstance(exports, Mapping) and "." in exports
@@ -525,18 +565,18 @@ class DeepSeekHarnessAdapter:
             guidance = []
             if not subagent_control_root_available:
                 guidance.append(
-                    "DSH 0.2.2 的 dsh-tool-subagent-control 根入口不可用。"
+                    "DSH 的 dsh-tool-subagent-control 根入口不可用。"
                 )
             if expected_standard_sha is None or standard_sha != expected_standard_sha:
                 guidance.append(
-                    "DSH 0.2 Profile 的 standard.patch.yml 未匹配任何已验证版本摘要。"
+                    "DSH Web Profile 的 standard.patch.yml 未匹配任何已验证版本摘要。"
                 )
             if not package_versions_ok or not web_profile_ok:
                 guidance.append(
-                    "DSH 0.2 Profile 包版本或 Web bundle 配置不一致。"
+                    "DSH Web Profile 包名、版本或 Web bundle 配置不一致。"
                 )
             facts["guidance"] = guidance or [
-                "DSH 0.2 Profile 包版本、standard.patch.yml 摘要或 Web 配置与已验证基线不一致。"
+                "DSH Web Profile 的 MCP 路径或模板证据与已验证基线不一致。"
             ]
         return HostFacts(
             host="deepseek-harness",
@@ -549,28 +589,47 @@ class DeepSeekHarnessAdapter:
     def discover(self, request: DeploymentRequest) -> HostFacts:
         if request.host != "deepseek-harness":
             raise DeepSeekHarnessAdapterError("request is not for DeepSeek Harness")
-        dsh_home, runtime_root, schedule_enabled = self._options(request)
+        dsh_home, runtime_root, schedule_enabled, cli_entry = self._options(request)
         servers = _mcp_servers(request)
         dsh_package = dsh_home / "profiles/node_modules/@deepseek-ai/dsh/package.json"
+        if cli_entry is not None:
+            dsh_package = cli_entry.parents[1] / "package.json"
+            if not dsh_package.is_file() or dsh_package.is_symlink():
+                raise DeepSeekHarnessAdapterError("dsh_cli_entry has no matching package manifest")
+            package = read_json_object(dsh_package)
+            if (
+                package.get("name") != "@deepseek-ai/dsh"
+                or package.get("bin") != {"dsh": "lib/bin.js"}
+                or package.get("version") != DSH_RC4_VERSION
+            ):
+                raise DeepSeekHarnessAdapterError(
+                    f"dsh_cli_entry must match the installed DSH {DSH_RC4_VERSION} package manifest"
+                )
         if dsh_package.is_file():
             version = read_json_object(dsh_package).get("version")
-            if type(version) is str and cast(str, version).startswith("0.2."):
+            if type(version) is str and cast(str, version).startswith(("0.2.", "0.3.")):
                 return self._discover_v2(
                     request,
                     dsh_home=dsh_home,
+                    dsh_package=dsh_package,
                     version=version,
                     schedule_enabled=schedule_enabled,
                     servers=servers,
                 )
         if runtime_root is None:
+            missing_option = "host_options.runtime_root"
+            if not dsh_package.is_file() and (dsh_home / "profiles/web/package.json").is_file():
+                missing_option = "host_options.dsh_cli_entry"
             return HostFacts(
                 host="deepseek-harness",
                 compatibility="missing",
                 version=None,
                 target_root=str(dsh_home / ".agent-presets" / request.agent_id),
                 facts={
-                    "missing_evidence": ["host_options.runtime_root"],
-                    "guidance": ["DSH 0.1.x 兼容路径仍需要 runtime_root。"],
+                    "missing_evidence": [missing_option],
+                    "guidance": [
+                        "通过 npx 安装 DSH RC4 时提供 dsh_cli_entry。DSH 0.1.x 需要 runtime_root。",
+                    ],
                 },
             )
         profile_modules = dsh_home / "profiles/node_modules/@deepseek-ai"
@@ -760,9 +819,9 @@ class DeepSeekHarnessAdapter:
         persona: str,
         facts: HostFacts,
     ) -> str:
-        if facts.version == "0.2.2-rc.1" and "{{cwd}}" in persona:
+        if facts.version in {"0.2.2-rc.1", DSH_RC4_VERSION} and "{{cwd}}" in persona:
             raise DeepSeekHarnessAdapterError(
-                "DSH 0.2.2-rc.1 does not register the {{cwd}} Persona variable. "
+                f"DSH {facts.version} does not register the {{{{cwd}}}} Persona variable. "
                 "Remove it and use the built-in working-directory context."
             )
         try:
@@ -815,6 +874,8 @@ class DeepSeekHarnessAdapter:
         except (UnicodeDecodeError, DeepSeekHarnessV2Error) as exc:
             raise DeepSeekHarnessAdapterError(str(exc)) from exc
 
+        release_line = "0.3" if facts.version == DSH_RC4_VERSION else "0.2"
+
         def intent(target: Path, content: bytes, relative: str, kind: str) -> WriteIntent:
             exists = target.is_file()
             return WriteIntent(
@@ -822,7 +883,7 @@ class DeepSeekHarnessAdapter:
                 action="update" if exists else "create",
                 content_sha256=_sha256(content),
                 size=len(content),
-                description=f"DeepSeek 0.2 {kind}",
+                description=f"DeepSeek {release_line} {kind}",
                 expected_before_sha256=_sha256(target.read_bytes()) if exists else None,
                 parameters={
                     "kind": "file",
@@ -874,8 +935,12 @@ class DeepSeekHarnessAdapter:
         home = Path(cast(str, facts.facts["dsh_home"]))
         profile_manifest = Path(cast(str, facts.facts["web_profile_package"]))
         standard = Path(cast(str, facts.facts["standard_patch"]))
-        install_modules = (home / "profiles/node_modules/@deepseek-ai/dsh").resolve().parent.parent
-        module_roots = (install_modules, profile_manifest.parent / "node_modules", standard.parents[2].parent)
+        profile_modules = home / "profiles/node_modules"
+        if facts.version == DSH_RC4_VERSION:
+            install_modules = standard.parents[3]
+        else:
+            install_modules = (profile_modules / "@deepseek-ai/dsh").resolve().parent.parent
+        module_roots = (install_modules, profile_manifest.parent / "node_modules", profile_modules)
         profile = read_json_object(profile_manifest)
         dsh = cast(Mapping, profile["dsh"])
         bundles = cast(Mapping, dsh["profile"])["bundles"]

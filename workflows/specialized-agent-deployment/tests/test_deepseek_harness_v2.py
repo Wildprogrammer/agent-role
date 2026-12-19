@@ -15,6 +15,7 @@ from agent_workflow_hub.specialized_agent_deployment.hosts.deepseek_harness impo
     DeepSeekHarnessAdapterError,
 )
 from agent_workflow_hub.specialized_agent_deployment.hosts.deepseek_harness_v2 import (
+    DSH_RC4_VERSION,
     extract_v2_preset,
     merge_v2_preset,
     render_v2_preset_patch,
@@ -81,22 +82,25 @@ def _request(tmp_path: Path, *, schedule: bool = False) -> DeploymentRequest:
     )
 
 
-def _write_profile(tmp_path: Path, version: str) -> Path:
+def _write_profile(tmp_path: Path, version: str, *, module_root: Path | None = None) -> Path:
     home = (tmp_path / ".dsh").resolve()
-    modules = home / "profiles/node_modules/@deepseek-ai"
+    modules = module_root or home / "profiles/node_modules/@deepseek-ai"
     packages = (
         "dsh", "dsh-base", "dsh-web-app", "dsh-persona",
         "dsh-agent-instructions", "dsh-skill-filesystem", "dsh-tool-skill",
         "dsh-time-context", "dsh-tool-schedule",
     )
-    if version == "0.2.2-rc.1":
+    if version in {"0.2.2-rc.1", DSH_RC4_VERSION}:
         packages += ("dsh-agent-preset", "dsh-agent-preset-registry", "dsh-tool-subagent-control")
+    if version == DSH_RC4_VERSION:
+        packages += ("dsh-mcp-client",)
     for name in packages:
         root = modules / name
         root.mkdir(parents=True, exist_ok=True)
         (root / "package.json").write_text(
             json.dumps({
                 "name": f"@deepseek-ai/{name}", "version": version,
+                **({"bin": {"dsh": "lib/bin.js"}} if name == "dsh" else {}),
                 **({"exports": {".": "./lib/index.js"}} if name == "dsh-tool-subagent-control" else {}),
             }),
             encoding="utf-8",
@@ -147,7 +151,7 @@ def test_render_and_merge_preserve_js_and_toggle_schedule(tmp_path: Path) -> Non
     )
 
 
-@pytest.mark.parametrize("version", ["0.2.1-rc.5", "0.2.2-rc.1"])
+@pytest.mark.parametrize("version", ["0.2.1-rc.5", "0.2.2-rc.1", DSH_RC4_VERSION])
 def test_v2_discovery_apply_and_verify_on_mixed_newlines(
     tmp_path: Path, monkeypatch, version: str
 ) -> None:
@@ -179,7 +183,7 @@ def test_v2_discovery_apply_and_verify_on_mixed_newlines(
         name="primary-flow", source_kind="external-skill", source=str(skill.parent),
         reason="fixture",
     )),)
-    if version == "0.2.2-rc.1":
+    if version in {"0.2.2-rc.1", DSH_RC4_VERSION}:
         with pytest.raises(DeepSeekHarnessAdapterError, match=r"does not register the \{\{cwd\}\}"):
             adapter.plan_writes(requested, snapshots, "Working directory is {{cwd}}.", facts)
         assert profile_patch.read_bytes() == original_patch
@@ -217,12 +221,69 @@ def test_v2_discovery_apply_and_verify_on_mixed_newlines(
     )).status == "failed"
     with pytest.raises(DeepSeekHarnessAdapterError, match="differs from its managed copy"):
         adapter.plan_writes(update, snapshots, plan.persona, adapter.discover(update))
-    if version == "0.2.2-rc.1":
+    if version in {"0.2.2-rc.1", DSH_RC4_VERSION}:
         control = home / "profiles/node_modules/@deepseek-ai/dsh-tool-subagent-control/package.json"
         package = json.loads(control.read_text(encoding="utf-8"))
         package["exports"] = {"./list-agents": "./lib/list-agents.js"}
         control.write_text(json.dumps(package), encoding="utf-8")
         assert adapter.discover(requested).compatibility == "unverified"
+
+
+def test_rc4_discovery_anchors_fresh_npx_profile_to_the_selected_runtime(tmp_path, monkeypatch):
+    modules = tmp_path / "npx/node_modules/@deepseek-ai"
+    home = _write_profile(tmp_path, DSH_RC4_VERSION, module_root=modules)
+    entry = modules / "dsh/lib/bin.js"
+    entry.parent.mkdir()
+    entry.touch()
+    standard = modules / "dsh-web-app/presets/standard.patch.yml"
+    monkeypatch.setitem(
+        adapter_module.DSH_V2_STANDARD_PATCH_SHA256_BY_VERSION,
+        DSH_RC4_VERSION,
+        hashlib.sha256(standard.read_bytes()).hexdigest(),
+    )
+    stale_schedule = home / "profiles/web/node_modules/@deepseek-ai/dsh-tool-schedule/package.json"
+    stale_schedule.parent.mkdir(parents=True)
+    stale_schedule.write_text(
+        '{"name":"@deepseek-ai/dsh-tool-schedule","version":"0.2.2-rc.1"}', encoding="utf-8"
+    )
+    request = _request(tmp_path, schedule=True)
+    adapter = DeepSeekHarnessAdapter(NoopRunner())
+    missing = adapter.discover(request)
+    assert missing.compatibility == "missing"
+    assert missing.facts["missing_evidence"] == ("host_options.dsh_cli_entry",)
+
+    request = replace(request, host_options={**request.host_options, "dsh_cli_entry": str(entry)})
+    facts = adapter.discover(request)
+    assert facts.compatibility == "verified"
+    assert facts.facts["profile_package_versions"]["dsh-tool-schedule"] == DSH_RC4_VERSION
+    assert facts.facts["standard_patch"] == str(standard)
+    assert adapter.plan_writes(request, (), "Fixture persona", facts)
+
+    mcp_request = replace(request, host_options={**request.host_options, "mcp_servers": [{
+        "workflow": request.primary_workflow, "server_name": "fixture",
+        "command": str(entry), "args": [], "cwd": str(tmp_path),
+    }]})
+    local_mcp = stale_schedule.parent.parent / "dsh-mcp-client/package.json"
+    local_mcp.parent.mkdir()
+    local_mcp.write_text(
+        '{"name":"@deepseek-ai/dsh-mcp-client","version":"0.2.2-rc.1"}', encoding="utf-8"
+    )
+    assert adapter.discover(mcp_request).compatibility == "verified"
+    web_manifest = home / "profiles/web/package.json"
+    web = json.loads(web_manifest.read_text(encoding="utf-8"))
+    web["dependencies"] = {"@deepseek-ai/dsh-mcp-client": "0.2.2-rc.1"}
+    web_manifest.write_text(json.dumps(web), encoding="utf-8")
+    shadowed = adapter.discover(mcp_request)
+    assert shadowed.facts["profile_package_versions"]["dsh-mcp-client"] == "0.2.2-rc.1"
+    assert shadowed.compatibility == "unverified"
+
+    runtime_schedule = modules / "dsh-tool-schedule/package.json"
+    runtime_schedule.rename(runtime_schedule.with_suffix(".bak"))
+    assert adapter.discover(request).compatibility == "missing"
+
+    invalid = replace(request, host_options={**request.host_options, "dsh_cli_entry": "bin.js"})
+    with pytest.raises(DeepSeekHarnessAdapterError, match="dsh_cli_entry"):
+        adapter.discover(invalid)
 
 
 @pytest.mark.parametrize("preset_id", ["standard", "fixture-agent"])

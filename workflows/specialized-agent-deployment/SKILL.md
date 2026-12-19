@@ -4,7 +4,7 @@ description: Use when one existing primary workflow and explicitly selected supp
 compatibility: Agent Workflow Hub spec 1.0; supports existing Hermes Profiles, DeepSeek Harness Web user Presets, and WorkBuddy local workspace Skills.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.8.0"
+  workflow-version: "0.9.0"
   display-name: "Specialized Agent Deployment"
   execution-modes: '["single-agent"]'
   no-multi-agent-fallback: "serial"

@@ -17,6 +17,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 
 DSH_V2_VERSION = "0.2.1-rc.5"
+DSH_RC4_VERSION = "0.3.0-rc.4"
 DSH_V2_STANDARD_PATCH_SHA256 = (
     "0d398d2a6872a73a106cb3bd19303ecccf1637e1fcad4d0bf9d8a72d2c2c68f5"
 )
@@ -25,6 +26,7 @@ DSH_V2_STANDARD_PATCH_SHA256_BY_VERSION = {
     # Observed from the installed 0.2.2-rc.1 Web bundle. This release also
     # needs the package-export compatibility gate in the host adapter.
     "0.2.2-rc.1": "3006cc3780cddaa7fb0089e5854e6bbef4409cf1d425930fd835226b95660afd",
+    DSH_RC4_VERSION: "c218f397bd59dc25064388c06e0940d21d6bf303bb8e2575c23eda283fbb6a2a",
 }
 
 
@@ -288,6 +290,7 @@ def merge_v2_preset(profile_patch: str, preset_patch: str, *, agent_id: str) -> 
 
 
 __all__ = [
+    "DSH_RC4_VERSION",
     "DSH_V2_STANDARD_PATCH_SHA256",
     "DSH_V2_STANDARD_PATCH_SHA256_BY_VERSION",
     "DSH_V2_VERSION",

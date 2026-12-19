@@ -34,7 +34,7 @@ def test_workflow_declares_exact_contract() -> None:
     contract = validate_skill(SKILL_PATH, frontmatter, body)
 
     assert contract.name == "specialized-agent-deployment"
-    assert contract.metadata["workflow-version"] == "0.8.0"
+    assert contract.metadata["workflow-version"] == "0.9.0"
     assert json.loads(contract.metadata["required-capabilities"]) == []
     assert "roles" not in contract.metadata
     assert json.loads(contract.metadata["entrypoints"]) == EXPECTED_ENTRYPOINTS

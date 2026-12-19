@@ -211,6 +211,11 @@
                 "type": "string",
                 "minLength": 1
               },
+              "dsh_cli_entry": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Absolute installed @deepseek-ai/dsh/lib/bin.js path for DSH 0.3.0-rc.4."
+              },
               "profile": {
                 "const": "web"
               },
