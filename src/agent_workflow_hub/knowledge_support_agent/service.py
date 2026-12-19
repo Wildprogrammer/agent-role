@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -225,6 +226,10 @@ class KnowledgeSupportService:
         }
 
     def _refresh(self, enrichment: Sequence[Mapping[str, object]]) -> BuildResult:
+        with self._store.publication_lock():
+            return self._refresh_locked(enrichment)
+
+    def _refresh_locked(self, enrichment: Sequence[Mapping[str, object]]) -> BuildResult:
         old_state_rows = [dict(row) for row in self._store.source_state()]
         old_state = {str(row["source_id"]): row for row in old_state_rows}
         old_rows = [dict(row) for row in self._store.knowledge_rows()]
@@ -234,6 +239,9 @@ class KnowledgeSupportService:
         try:
             snapshots, missing, wiki_status = self._snapshots()
             versions = {source_id: snapshot["version"] for source_id, snapshot in snapshots.items()}
+            if (wiki_status == "needs_ingest" and self._config.wiki is not None
+                    and self._config.wiki.source_id in old_state):
+                raise RuntimeError("previously indexed wiki is unavailable; keeping active index")
             if missing:
                 return BuildResult(
                     status="needs_materialization",
@@ -264,22 +272,39 @@ class KnowledgeSupportService:
                     wiki_status=wiki_status,
                 )
             chunks: list[KnowledgeChunk] = []
-            vectors: dict[str, Sequence[float]] = {}
+            vectors: dict[str, Sequence[float] | str] = {}
             state_rows: list[dict[str, object]] = []
             skipped = 0
+            grouped: dict[str, list[dict[str, object]]] = defaultdict(list)
+            cached: dict[str, str] = {}
+            for row in old_rows:
+                if row["source_kind"] != "user-confirmed-experience":
+                    grouped[str(row["source_id"])].append(row)
+                    if row.get("vector_json"):
+                        cached[str(row["content_sha256"])] = str(row["vector_json"])
+            # A generation may span multiple sources. Reuse immutable rows only
+            # when the entire source (including any enrichment) is unchanged.
+            enriched = {str(item.get("source_id")) for item in enrichment}
+            reused = {
+                sid: str(previous["generation"])
+                for sid, previous in old_state.items()
+                if previous.get("generation") and sid not in enriched
+                and versions.get(sid) == previous["version"]
+                and all(row.get("vector_json") for row in grouped[sid])
+            }
             for source in self._config.sources:
                 snapshot = snapshots[source.source_id]
                 previous = old_state.get(source.source_id)
                 source_rows = [
                     row
-                    for row in old_rows
-                    if row.get("source_id") == source.source_id
-                    and row.get("source_kind") != "generated-code-summary"
+                    for row in grouped[source.source_id]
+                    if row.get("source_kind") != "generated-code-summary"
                 ]
                 if previous and str(previous["version"]) == snapshot["version"]:
                     carried = [_row_to_chunk(row) for row in source_rows]
                     chunks.extend(carried)
-                    _carry_vectors(source_rows, vectors)
+                    if source.source_id not in reused:
+                        _carry_vectors(source_rows, vectors)
                     state_rows.append(previous)
                     continue
                 if source.source_type == "git":
@@ -320,14 +345,11 @@ class KnowledgeSupportService:
             if wiki is not None and wiki.source_id in snapshots:
                 snapshot = snapshots[wiki.source_id]
                 previous = old_state.get(wiki.source_id)
-                source_rows = [
-                    row
-                    for row in old_rows
-                    if row.get("source_id") == wiki.source_id
-                ]
+                source_rows = grouped[wiki.source_id]
                 if previous and str(previous["version"]) == snapshot["version"]:
                     chunks.extend(_row_to_chunk(row) for row in source_rows)
-                    _carry_vectors(source_rows, vectors)
+                    if wiki.source_id not in reused:
+                        _carry_vectors(source_rows, vectors)
                     state_rows.append(previous)
                 else:
                     produced, reused_vectors, manifest = self._build_wiki_source(
@@ -366,10 +388,15 @@ class KnowledgeSupportService:
                 not in replacement_keys
             ]
             chunks.extend(_row_to_chunk(row) for row in generated_rows)
-            _carry_vectors(generated_rows, vectors)
+            _carry_vectors([r for r in generated_rows if r["source_id"] not in reused], vectors)
             for value in enrichment:
                 chunks.append(self._enrichment_chunk(value, versions))
-            pending = [chunk for chunk in chunks if chunk.chunk_id not in vectors]
+            chunks = list({chunk.chunk_id: chunk for chunk in chunks}.values())
+            changed = [chunk for chunk in chunks if chunk.source_id not in reused]
+            for chunk in changed:
+                if chunk.chunk_id not in vectors and chunk.content_sha256 in cached:
+                    vectors[chunk.chunk_id] = cached[chunk.content_sha256]
+            pending = [chunk for chunk in changed if chunk.chunk_id not in vectors]
             degraded = False
             if pending:
                 try:
@@ -384,7 +411,9 @@ class KnowledgeSupportService:
                     "agent_id": self._config.agent_id,
                     "versions": versions,
                     "chunks": [chunk.chunk_id for chunk in chunks],
-                    "vectorized": sorted(vectors),
+                    "vectorized": sorted(
+                        c.chunk_id for c in chunks if c.source_id in reused or c.chunk_id in vectors
+                    ),
                 }
             )
             self._store.publish_generation(
@@ -392,6 +421,7 @@ class KnowledgeSupportService:
                 vectors=vectors,
                 generation=generation,
                 source_state=state_rows,
+                reused=reused,
             )
             return BuildResult(
                 status="built",
@@ -769,12 +799,12 @@ def _row_to_chunk(row: Mapping[str, object]) -> KnowledgeChunk:
 
 def _carry_vectors(
     rows: Sequence[Mapping[str, object]],
-    target: dict[str, Sequence[float]],
+    target: dict[str, Sequence[float] | str],
 ) -> None:
     for row in rows:
         raw = str(row.get("vector_json", ""))
         if raw:
-            target[str(row["chunk_id"])] = json.loads(raw)
+            target[str(row["chunk_id"])] = raw
 
 
 def _wiki_source_refs(

@@ -481,3 +481,59 @@ def test_code_graph_on_requests_even_without_structural_intent(
     assert result["code_graph_request"]["repositories"] == [
         str((tmp_path / "repo").resolve())
     ]
+
+def test_refresh_publishes_only_changed_sources_and_hides_retired_rows(tmp_path):
+    from dataclasses import replace
+
+    class Trace(InMemoryTableBackend):
+        def __init__(self):
+            super().__init__()
+            self.writes = []
+            self.fail = False
+
+        def append(self, name, rows):
+            self.writes.extend(row["source_id"] for row in rows)
+            super().append(name, rows)
+
+        def retire(self, active):
+            if self.fail:
+                raise RuntimeError("injected maintenance failure")
+            super().retire(active)
+
+    backend = Trace()
+    subject, store = service(tmp_path, FakeGitReader(), backend=backend)
+    docs = []
+    for name in ("first", "second"):
+        path = tmp_path / (name + ".txt")
+        path.write_text(name, encoding="utf-8")
+        docs.append(KnowledgeSource(source_id=name, source_type="local-file", path=path))
+    subject._config = replace(subject._config, sources=tuple(docs))
+    assert subject.build().status == "built"
+    original = store.source_state()
+    backend.writes.clear()
+    backend.fail = True
+    docs[0].path.write_text("first changed", encoding="utf-8")
+    assert subject.refresh().status == "built"
+    assert set(backend.writes) == {"first"}
+    assert store.source_state()[1] == original[1]
+    assert {row["content"] for row in store.knowledge_rows()} == {"first changed", "second"}
+    assert subject.refresh().status == "unchanged"
+    backend.fail = False
+    subject._config = replace(subject._config, sources=(docs[1],))
+    assert subject.refresh().status == "built"
+    assert [r["source_id"] for r in backend.read("knowledge")] == ["second"]
+
+
+def test_missing_previously_indexed_wiki_preserves_snapshot(tmp_path):
+    directory = tmp_path / "wiki-workspace" / "wiki"
+    directory.mkdir(parents=True)
+    page = directory / "test.md"
+    page.write_text("# Test\\n\\nKnown facts", encoding="utf-8")
+    subject, store = service(tmp_path, FakeGitReader(), wiki=True)
+    assert subject.build().status == "built"
+    prior = store.source_state()
+    page.unlink()
+    result = subject.refresh()
+    assert result.status == "failed"
+    assert result.wiki_status == "needs_ingest"
+    assert store.source_state() == prior

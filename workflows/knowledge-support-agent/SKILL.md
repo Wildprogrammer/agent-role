@@ -4,7 +4,7 @@ description: Use when an agent must build, refresh, query, or improve a lightwei
 compatibility: Agent Workflow Hub spec 1.0; requires Python 3.11+, one agent-local LanceDB directory, optional loopback Ollama embedding, and host-managed optional knowledge providers.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.2.1"
+  workflow-version: "0.2.2"
   display-name: "Knowledge Support Agent"
   execution-modes: '["single-agent"]'
   no-multi-agent-fallback: "serial"
@@ -92,9 +92,9 @@ Embedding 不可用时返回 `fts_degraded` 并继续回答。Wiki 尚未生成�
 
 ## 重跑、幂等与覆盖策略
 
-索引按 generation 发布：先写入新切片，再激活来源状态；激活失败时继续使用旧索引。读取当前 generation 时先在 LanceDB 内过滤，避免把全部历史快照载入内存；激活成功后最新表快照只保留当前 generation 与用户确认经验。LanceDB 的历史版本文件仍按数据库维护策略保留，逻辑行回收不等于立即释放磁盘；现有膨胀库需先备份再维护，不能删除知识源。
+索引按来源记录生效版本。读取时先在 LanceDB 中筛选版本，再按来源核对，避免载入全部历史快照。激活失败时继续读取旧索引。清理失效行后，旧版本仍可能占用磁盘。维护现有大库前请先备份，并保留知识源。
 
-相同来源版本和内容哈希不重建；HEAD 变化时仅读取变化 Blob，Wiki 只重建变化页面，未变化内容复用。降级构建在 Embedding 恢复后可补齐向量。新 generation 成功前保留旧索引；相同确认经验重放不新建版本，纠正必须指向当前有效版本。不得同时启用 CodeGraphContext 与 Graphify；未来改选时是替换提供器，不是叠加。
+相同来源版本和内容哈希不重建；HEAD 变化时仅读取变化 Blob，Wiki 只重建变化页面，未变化内容复用。降级构建在 Embedding 恢复后可补齐向量。按来源复用已发布的索引，内容相同的文本块复用本地向量。只追加有变化的来源，原子切换来源指针后回收失效行。每 20 个来源状态版本维护一次知识表和来源表，保留近 7 天版本并保留 LanceDB 对未验证文件的保护。新版本成功前保留旧索引；相同确认经验重放不新建版本，纠正必须指向当前有效版本。不得同时启用 CodeGraphContext 与 Graphify；未来改选时是替换提供器，不是叠加。
 
 ## 验收标准
 

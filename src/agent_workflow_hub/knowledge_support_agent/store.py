@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import contextmanager
+from datetime import timedelta
+import logging
 from dataclasses import dataclass
 import hashlib
 import json
@@ -24,6 +27,8 @@ class StorePathUnsupported(RuntimeError):
 
 
 class TableBackend(Protocol):
+    def retire(self, active: Mapping[str, str]) -> None: ...
+
     def replace(self, name: str, rows: Sequence[Mapping[str, object]]) -> None: ...
 
     def append(self, name: str, rows: Sequence[Mapping[str, object]]) -> None: ...
@@ -72,6 +77,13 @@ class InMemoryTableBackend:
             if str(row.get(column, "")) in expected
         ]
 
+    def retire(self, active: Mapping[str, str]) -> None:
+        self._tables["knowledge"] = [
+            row for row in self._tables.get("knowledge", ())
+            if row["source_kind"] == "user-confirmed-experience"
+            or active.get(str(row["source_id"])) == row.get("generation")
+        ]
+
     def columns(self, name: str) -> tuple[str, ...]:
         return tuple(
             sorted(
@@ -85,6 +97,10 @@ class InMemoryTableBackend:
 
     def table_names(self) -> tuple[str, ...]:
         return tuple(sorted(self._tables))
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
 
 
 class _LanceTableBackend:
@@ -120,10 +136,9 @@ class _LanceTableBackend:
         self._database.create_table(name, data=materialized)
 
     def read(self, name: str) -> list[dict[str, object]]:
-        try:
-            table = self._database.open_table(name)
-        except Exception:
+        if name not in self.table_names():
             return []
+        table = self._database.open_table(name)
         return [dict(row) for row in table.to_arrow().to_pylist()]
 
     def read_where(
@@ -142,10 +157,7 @@ class _LanceTableBackend:
         table = self._database.open_table(name)
         if column not in table.schema.names:
             return []
-        predicate = " OR ".join(
-            f"{column} = '{value.replace(chr(39), chr(39) * 2)}'"
-            for value in expected
-        )
+        predicate = f"{column} IN ({','.join(map(_literal, expected))})"
         return [
             dict(row)
             for row in (
@@ -157,11 +169,35 @@ class _LanceTableBackend:
             )
         ]
 
+    def retire(self, active: Mapping[str, str]) -> None:
+        if "knowledge" not in self.table_names():
+            return
+        table = self._database.open_table("knowledge")
+        # The committed pointers are authoritative, including after a failed append.
+        pairs = (table.search().select(["source_id", "generation"])
+                 .where("source_kind != 'user-confirmed-experience'")
+                 .limit(None).to_arrow())
+        stale: dict[str, set[str]] = defaultdict(set)
+        for source, generation in zip(pairs["source_id"].to_pylist(), pairs["generation"].to_pylist()):
+            if active.get(source) != generation:
+                stale[generation].add(source)
+        for generation, sources in stale.items():
+            ids = ",".join(map(_literal, sorted(sources)))
+            table.delete(
+                f"generation = {_literal(generation)} AND source_id IN ({ids}) "
+                "AND source_kind != 'user-confirmed-experience'"
+            )
+        # Work in publication counts, not per-file counts. Only the two index
+        # tables participate. Leave unverified files to LanceDB's safety window.
+        state = self._database.open_table("source_state")
+        if state.version % 20 == 0:
+            for target in (table, state):
+                target.optimize(cleanup_older_than=timedelta(days=7), delete_unverified=False)
+
     def columns(self, name: str) -> tuple[str, ...]:
-        try:
-            table = self._database.open_table(name)
-        except Exception:
+        if name not in self.table_names():
             return ()
+        table = self._database.open_table(name)
         return tuple(str(column) for column in table.schema.names)
 
     def table_names(self) -> tuple[str, ...]:
@@ -211,6 +247,24 @@ class KnowledgeStore:
     def table_names(self) -> tuple[str, ...]:
         return self._backend.table_names()
 
+    @contextmanager
+    def publication_lock(self):
+        """Serialize refreshes across CLI processes, from snapshot to retirement."""
+        if not isinstance(self._backend, _LanceTableBackend):
+            yield
+            return
+        with (self.database_dir / ".publish.lock").open("a+b") as handle:
+            handle.seek(0)
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            yield  # closing the descriptor releases the OS lock even on failure
+
     def replace_knowledge(
         self,
         chunks: Sequence[KnowledgeChunk],
@@ -240,16 +294,20 @@ class KnowledgeStore:
         self,
         chunks: Sequence[KnowledgeChunk],
         *,
-        vectors: Mapping[str, Sequence[float]],
+        vectors: Mapping[str, Sequence[float] | str],
         generation: str,
         source_state: Sequence[Mapping[str, object]],
+        reused: Mapping[str, str] | None = None,
     ) -> None:
-        """Append a complete generation, then atomically make it active.
+        """Append changed sources, then atomically publish all source pointers.
 
-        If source-state activation fails, readers keep the previous generation.
-        After activation, inactive generations are removed from the latest table
-        snapshot.
+        The source-state pointer is written last.  If that write fails, readers
+        continue filtering on the previous generation and the newly appended
+        rows remain harmless, inactive recovery data.
         """
+        reused = reused or {}
+        if not source_state:
+            raise ValueError("cannot publish empty source state")
         if not self._backend.read("source_state"):
             self._backend.replace(
                 "source_state",
@@ -268,7 +326,7 @@ class KnowledgeStore:
                 generation=generation,
                 vector=vectors.get(chunk.chunk_id),
             )
-            for chunk in chunks
+            for chunk in chunks if chunk.source_id not in reused
         ]
         required_columns = set(rows[0]) if rows else set()
         existing_columns = set(self._backend.columns("knowledge"))
@@ -287,23 +345,26 @@ class KnowledgeStore:
             (str(row.get("generation", "")), str(row.get("chunk_id", "")))
             for row in existing_generation
         }
-        pending = [
-            row
-            for row in rows
-            if (str(row["generation"]), str(row["chunk_id"])) not in existing_keys
-        ]
+        pending = []
+        for row in rows:
+            key = (str(row["generation"]), str(row["chunk_id"]))
+            if key not in existing_keys:
+                pending.append(row)
+                existing_keys.add(key)
         self._backend.append("knowledge", pending)
-        active_state = [dict(row, generation=generation) for row in source_state]
-        self._backend.replace("source_state", active_state)
-        feedback_rows = [
-            _normalize_knowledge_row(row)
-            for row in self._backend.read_where(
-                "knowledge",
-                "source_kind",
-                ("user-confirmed-experience",),
-            )
-        ]
-        self._backend.replace("knowledge", [*rows, *feedback_rows])
+        pointers = {
+            str(row["source_id"]): reused.get(str(row["source_id"]), generation)
+            for row in source_state
+        }
+        self._backend.replace("source_state", [
+            dict(row, generation=pointers[str(row["source_id"])]) for row in source_state
+        ])
+        try:
+            self._backend.retire(pointers)
+        except Exception:
+            # Publication succeeded. Unreferenced rows are invisible, and a
+            # later commit retries maintenance without rolling back valid data.
+            logging.getLogger(__name__).warning("Index retirement deferred", exc_info=True)
 
     def source_state(self) -> tuple[Mapping[str, object], ...]:
         return tuple(
@@ -383,6 +444,14 @@ class KnowledgeStore:
         return SearchResult(mode="hybrid", evidence=evidence)
 
     def _active_knowledge_rows(self) -> list[dict[str, object]]:
+        for _ in range(3):
+            state = self._backend.read("source_state")
+            rows = self._read_snapshot(state)
+            if state == self._backend.read("source_state"):
+                return rows
+        raise RuntimeError("knowledge index changed repeatedly during read")
+
+    def _read_snapshot(self, raw_state: list[dict[str, object]]) -> list[dict[str, object]]:
         experience_rows = [
             _experience_search_row(row)
             for row in self._backend.read("experience")
@@ -391,7 +460,6 @@ class KnowledgeStore:
         current_experience_sources = {
             str(row["source_id"]) for row in experience_rows
         }
-        raw_state = self._backend.read("source_state")
         real_state = [
             row
             for row in raw_state
@@ -408,14 +476,18 @@ class KnowledgeStore:
                 "generation",
                 tuple(sorted(generations)),
             )
+            pointers = {str(row["source_id"]): row.get("generation") for row in real_state}
+            active_rows = [
+                row for row in active_rows
+                if row.get("source_kind") != "user-confirmed-experience"
+                and pointers.get(str(row["source_id"])) == row.get("generation")
+            ]
             active_rows.extend(
-                row
-                for row in self._backend.read_where(
+                self._backend.read_where(
                     "knowledge",
                     "source_kind",
                     ("user-confirmed-experience",),
                 )
-                if str(row.get("generation", "")) not in generations
             )
         elif real_state:
             rows = self._backend.read("knowledge")
@@ -550,7 +622,7 @@ def _chunk_row(
     chunk: KnowledgeChunk,
     *,
     generation: str,
-    vector: Sequence[float] | None,
+    vector: Sequence[float] | str | None,
 ) -> dict[str, object]:
     return {
         "chunk_id": chunk.chunk_id,
@@ -577,7 +649,10 @@ def _chunk_row(
         ),
         "revision": chunk.revision or "",
         "generation": generation,
-        "vector_json": json.dumps(list(vector)) if vector is not None else "",
+        "vector_json": (
+            vector if isinstance(vector, str)
+            else json.dumps(list(vector)) if vector is not None else ""
+        ),
     }
 
 

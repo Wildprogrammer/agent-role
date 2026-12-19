@@ -15,7 +15,7 @@ def test_knowledge_support_agent_contract_is_minimal_and_portable() -> None:
     contract = validate_skill(SKILL, frontmatter, body)
 
     assert contract.name == "knowledge-support-agent"
-    assert frontmatter["metadata"]["workflow-version"] == "0.2.1"
+    assert frontmatter["metadata"]["workflow-version"] == "0.2.2"
     assert json.loads(frontmatter["metadata"]["required-capabilities"]) == [
         "python.lancedb"
     ]
