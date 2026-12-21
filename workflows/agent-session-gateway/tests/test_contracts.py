@@ -86,7 +86,7 @@ def test_config_rejects_secret_value_and_duplicate_profiles() -> None:
         BridgeConfig.from_mapping(mapping)
 
 
-@pytest.mark.parametrize("version", ("0.2.0-rc.2", "0.2.1-rc.5", "0.2.2-rc.1"))
+@pytest.mark.parametrize("version", ("0.2.0-rc.2", "0.2.1-rc.5", "0.2.2-rc.1", "0.3.0-rc.4"))
 def test_config_accepts_closed_deepseek_web_contract(
     tmp_path: Path, version: str
 ) -> None:
@@ -99,6 +99,9 @@ def test_config_accepts_closed_deepseek_web_contract(
             "allowed_presets": ["standard", "assistant-agent"],
         }
     )
+
+    if version == "0.3.0-rc.4":
+        mapping["deepseek_harness"]["dsh_cli_entry"] = str(tmp_path / "@deepseek-ai/dsh/lib/bin.js")
 
     config = BridgeConfig.from_mapping(mapping)
 
@@ -114,6 +117,7 @@ def test_config_accepts_closed_deepseek_web_contract(
         ("base_url", "http://localhost:8765", "numeric-loopback"),
         ("base_url", "https://127.0.0.1:8765", "numeric-loopback"),
         ("expected_version", "0.2.0", "supported DSH version"),
+        ("dsh_cli_entry", "node_modules/@deepseek-ai/dsh/lib/bin.js", "absolute @deepseek-ai"),
         ("allowed_presets", ["standard", "standard"], "unique"),
     ),
 )

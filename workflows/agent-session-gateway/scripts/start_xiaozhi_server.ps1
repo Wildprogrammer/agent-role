@@ -104,7 +104,7 @@ if ($actualDigest -ne $expectedDigest) {
     throw "Bridge config SHA-256 mismatch. Expected $expectedDigest, found $actualDigest."
 }
 
-$bridgeConfigValue = Get-Content -LiteralPath $BridgeConfig -Raw | ConvertFrom-Json
+$bridgeConfigValue = Get-Content -LiteralPath $BridgeConfig -Encoding UTF8 -Raw | ConvertFrom-Json
 $dshConfig = $bridgeConfigValue.deepseek_harness
 $ownedDshProcess = $null
 $ownedDshJob = [IntPtr]::Zero
@@ -157,8 +157,8 @@ foreach ($name in @(
 
 try {
     if ($null -ne $dshConfig) {
-        $supportedDshVersions = @('0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1')
-        if ($dshConfig.expected_version -notin $supportedDshVersions) {
+        $supportedDshVersions = @('0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.3.0-rc.4')
+        if ($dshConfig.expected_version -isnot [string] -or $dshConfig.expected_version -cnotin $supportedDshVersions) {
             throw 'DeepSeek Harness expected_version is not supported.'
         }
         $dshOrigin = [Uri]$dshConfig.base_url
@@ -170,20 +170,51 @@ try {
             throw 'DeepSeek Harness launch_token_env is invalid.'
         }
         $priorDshToken = [Environment]::GetEnvironmentVariable($dshTokenEnvironmentName, 'Process')
-        if ([string]::IsNullOrWhiteSpace($priorDshToken)) {
+        $dshTokenFileName = $dshTokenEnvironmentName + '_FILE'
+        $dshTokenFile = [Environment]::GetEnvironmentVariable($dshTokenFileName, 'Process')
+        if ([string]::IsNullOrWhiteSpace($priorDshToken) -and [string]::IsNullOrWhiteSpace($dshTokenFile)) {
+            if (Test-LoopbackTcpPort -Port $dshOrigin.Port) {
+                throw 'DSH Web origin is already listening. Supply this instance''s launch credential or stop it before managed startup.'
+            }
             if (-not (Test-Path -LiteralPath $DshNode -PathType Leaf)) {
                 throw "Required DeepSeek Harness Node executable does not exist: $DshNode"
             }
-            $configuredDshHome = [IO.Path]::GetFullPath([string]$dshConfig.dsh_home)
+            # Windows PowerShell 5.1 lacks Path.IsPathFullyQualified.
+            $absolutePathPattern = '^(?:[A-Za-z]:[/\\]|[/\\]{2}[^/\\]+[/\\][^/\\]+(?:[/\\]|$))'
+            if ($dshConfig.dsh_home -isnot [string] -or $dshConfig.dsh_home -notmatch $absolutePathPattern) {
+                throw 'dsh_home must be an absolute path.'
+            }
+            $configuredDshHome = [IO.Path]::GetFullPath($dshConfig.dsh_home)
             $dshBin = Join-Path $configuredDshHome 'profiles\node_modules\@deepseek-ai\dsh\lib\bin.js'
-            $dshPackage = Join-Path $configuredDshHome 'profiles\node_modules\@deepseek-ai\dsh\package.json'
+            $explicitDshBin = [string]$dshConfig.dsh_cli_entry
+            if ($null -ne $dshConfig.PSObject.Properties['dsh_cli_entry']) {
+                if ($dshConfig.dsh_cli_entry -isnot [string] -or $explicitDshBin -notmatch $absolutePathPattern -or
+                    $explicitDshBin -cnotmatch '[/\\]@deepseek-ai[/\\]dsh[/\\]lib[/\\]bin\.js$') {
+                    throw 'dsh_cli_entry must be an absolute @deepseek-ai/dsh/lib/bin.js path.'
+                }
+                $dshBin = [IO.Path]::GetFullPath($explicitDshBin)
+            }
+            $dshPackage = Join-Path (Split-Path -Parent (Split-Path -Parent $dshBin)) 'package.json'
             foreach ($requiredDshPath in @($dshBin, $dshPackage)) {
                 if (-not (Test-Path -LiteralPath $requiredDshPath -PathType Leaf)) {
                     throw "Required DeepSeek Harness file does not exist: $requiredDshPath"
                 }
             }
-            $actualDshVersion = (Get-Content -LiteralPath $dshPackage -Raw | ConvertFrom-Json).version
-            if ($actualDshVersion -ne $dshConfig.expected_version) {
+            if ((Get-Item -LiteralPath $dshPackage).Length -gt 1048576 -or
+                ((Get-Item -LiteralPath $dshPackage).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($explicitDshBin -and ((Get-Item -LiteralPath $dshBin).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+                throw 'DeepSeek Harness package metadata or CLI entry is unsafe.'
+            }
+            $dshManifest = Get-Content -LiteralPath $dshPackage -Encoding UTF8 -Raw | ConvertFrom-Json
+            if ($explicitDshBin -and ($dshManifest.name -isnot [string] -or
+                $dshManifest.name -cne '@deepseek-ai/dsh' -or
+                @($dshManifest.bin.PSObject.Properties).Count -ne 1 -or
+                $dshManifest.bin.PSObject.Properties.Name -cnotcontains 'dsh' -or
+                $dshManifest.bin.dsh -isnot [string] -or $dshManifest.bin.dsh -cne 'lib/bin.js')) {
+                throw 'dsh_cli_entry does not match the package manifest.'
+            }
+            $actualDshVersion = $dshManifest.version
+            if ($actualDshVersion -isnot [string] -or $actualDshVersion -cne $dshConfig.expected_version) {
                 throw "DeepSeek Harness package version mismatch: $actualDshVersion"
             }
 
@@ -264,6 +295,7 @@ public static class XiaozhiDshJob {
             $startInfo.CreateNoWindow = $true
             $startInfo.RedirectStandardOutput = $true
             $startInfo.RedirectStandardError = $true
+            $startInfo.Environment['DSH_HOME'] = $configuredDshHome
             $startInfo.Arguments = "`"$dshBin`" --profile web --no-open --port $($dshOrigin.Port)"
             $ownedDshProcess = [Diagnostics.Process]::new()
             $ownedDshProcess.StartInfo = $startInfo
@@ -276,7 +308,7 @@ public static class XiaozhiDshJob {
 
             $launchUrl = $null
             $launchToken = $null
-            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
             while ([DateTime]::UtcNow -lt $deadline -and $null -eq $launchUrl) {
                 $remainingMs = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
                 $lineTask = $ownedDshProcess.StandardOutput.ReadLineAsync()
@@ -293,10 +325,10 @@ public static class XiaozhiDshJob {
                     $launchToken = [Uri]::UnescapeDataString($match.Groups[2].Value)
                 }
             }
-            $stdoutDrain = $ownedDshProcess.StandardOutput.ReadToEndAsync()
             if ($null -eq $launchUrl -or [string]::IsNullOrWhiteSpace($launchToken)) {
                 throw 'DeepSeek Harness Web did not publish a launch credential in time.'
             }
+            $stdoutDrain = $ownedDshProcess.StandardOutput.ReadToEndAsync()
             $publishedOrigin = "$($launchUrl.Scheme)://$($launchUrl.Host):$($launchUrl.Port)"
             if ($publishedOrigin -ne $dshConfig.base_url.TrimEnd('/')) {
                 throw 'DeepSeek Harness published an origin different from bridge-config.json.'
@@ -473,9 +505,14 @@ public static class XiaozhiDshJob {
             }
         }
         if ($null -ne $dshTokenEnvironmentName) {
-            $dshTokenValue = [Environment]::GetEnvironmentVariable($dshTokenEnvironmentName, 'Process')
-            if ($null -ne $dshTokenValue) {
-                $mcpStartInfo.Environment[$dshTokenEnvironmentName] = $dshTokenValue
+            # Match the bridge's file-first precedence without copying the credential.
+            if (-not [string]::IsNullOrWhiteSpace($dshTokenFile)) {
+                $mcpStartInfo.Environment[$dshTokenFileName] = $dshTokenFile
+            } else {
+                $dshTokenValue = [Environment]::GetEnvironmentVariable($dshTokenEnvironmentName, 'Process')
+                if ($null -ne $dshTokenValue) {
+                    $mcpStartInfo.Environment[$dshTokenEnvironmentName] = $dshTokenValue
+                }
             }
         }
         $mcpStartInfo.Environment['XIAOAI_MCP_HOST'] = '127.0.0.1'
@@ -519,14 +556,14 @@ public static class XiaozhiDshJob {
     # Function plugins normally load lazily during a connection. Preload the
     # managed bridge so its privacy and transient-caption hooks are installed
     # before the first client text message can be logged or dispatched.
-    $serverAppJson = $serverApp | ConvertTo-Json -Compress
+    # Pass the filename as an argument. Windows PowerShell strips embedded double quotes.
     $serverBootstrap = (
         "from agent_workflow_hub.xiaozhi_hermes_bridge.mobile_runtime import install_mobile_start_hook; install_mobile_start_hook(); " +
         "import plugins_func.functions.hermes_bridge; import runpy, sys; " +
-        "sys.argv[0] = $serverAppJson; " +
-        "runpy.run_path($serverAppJson, run_name='__main__')"
+        "sys.argv[0] = sys.argv.pop(1); " +
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
     )
-    & $ServerPython -c $serverBootstrap
+    & $ServerPython -c $serverBootstrap $serverApp
     $serverExitCode = $LASTEXITCODE
 } finally {
     if ($locationPushed) {

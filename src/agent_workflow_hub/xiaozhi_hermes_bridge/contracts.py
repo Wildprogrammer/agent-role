@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 _PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-SUPPORTED_DSH_VERSIONS = ("0.2.0-rc.2", "0.2.1-rc.5", "0.2.2-rc.1")
+DSH_EVENTS_AND_IMAGE_VERSIONS = ("0.2.2-rc.1", "0.3.0-rc.4")
+SUPPORTED_DSH_VERSIONS = ("0.2.0-rc.2", "0.2.1-rc.5", *DSH_EVENTS_AND_IMAGE_VERSIONS)
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 _ATTACHMENT_ID_RE = re.compile(r"^att_[a-f0-9]{32}$")
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -306,6 +307,7 @@ class DshWebConfig:
     dsh_home: Path
     expected_version: str
     allowed_presets: tuple[str, ...]
+    dsh_cli_entry: Path | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, object]) -> DshWebConfig:
@@ -318,6 +320,7 @@ class DshWebConfig:
                 "expected_version",
                 "allowed_presets",
             },
+            optional={"dsh_cli_entry"},
             name="deepseek_harness config",
         )
         token_env = _text(value["launch_token_env"], name="launch_token_env")
@@ -328,6 +331,15 @@ class DshWebConfig:
         dsh_home = Path(_text(value["dsh_home"], name="dsh_home"))
         if not dsh_home.is_absolute():
             raise BridgeContractError("dsh_home must be absolute")
+        entry = None
+        if "dsh_cli_entry" in value:
+            entry = Path(_text(value["dsh_cli_entry"], name="dsh_cli_entry"))
+            if not entry.is_absolute() or entry.parts[-4:] != (
+                "@deepseek-ai", "dsh", "lib", "bin.js"
+            ):
+                raise BridgeContractError(
+                    "dsh_cli_entry must be an absolute @deepseek-ai/dsh/lib/bin.js path"
+                )
         version = _text(value["expected_version"], name="expected_version")
         if version not in SUPPORTED_DSH_VERSIONS:
             supported = ", ".join(SUPPORTED_DSH_VERSIONS)
@@ -349,16 +361,20 @@ class DshWebConfig:
             dsh_home=dsh_home.resolve(),
             expected_version=version,
             allowed_presets=presets,
+            dsh_cli_entry=entry,
         )
 
     def to_mapping(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "base_url": self.base_url,
             "launch_token_env": self.launch_token_env,
             "dsh_home": str(self.dsh_home),
             "expected_version": self.expected_version,
             "allowed_presets": list(self.allowed_presets),
         }
+        if self.dsh_cli_entry is not None:
+            result["dsh_cli_entry"] = str(self.dsh_cli_entry)
+        return result
 
 
 @dataclass(frozen=True, slots=True)

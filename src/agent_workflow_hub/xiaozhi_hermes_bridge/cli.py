@@ -388,6 +388,7 @@ def _deepseek_gateway(
         base_url=dsh.base_url,
         launch_token=launch_token,
         dsh_home=dsh.dsh_home,
+        dsh_cli_entry=dsh.dsh_cli_entry,
         expected_version=dsh.expected_version,
         allowed_presets=dsh.allowed_presets,
         request_timeout_seconds=config.request_timeout_seconds,

@@ -19,7 +19,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from .contracts import BridgeAttachment, SUPPORTED_DSH_VERSIONS
+from .contracts import BridgeAttachment, DSH_EVENTS_AND_IMAGE_VERSIONS, SUPPORTED_DSH_VERSIONS
 
 from .desktop_gateway import CreatedSessionResult, SharedTurnResult
 
@@ -92,8 +92,8 @@ def validate_dsh_origin(value: str) -> str:
     return f"http://{expected_netloc}"
 
 
-def read_dsh_version(dsh_home: Path) -> str:
-    """Read only the installed DSH package version from an explicit home."""
+def read_dsh_version(dsh_home: Path, dsh_cli_entry: Path | None = None) -> str:
+    """Read the package version for the selected runtime, independent of session storage."""
 
     if not dsh_home.is_absolute():
         raise DshGatewayError("DSH home must be absolute")
@@ -105,6 +105,15 @@ def read_dsh_version(dsh_home: Path) -> str:
         / "dsh"
         / "package.json"
     )
+    if dsh_cli_entry is not None:
+        if (
+            not dsh_cli_entry.is_absolute()
+            or dsh_cli_entry.parts[-4:] != ("@deepseek-ai", "dsh", "lib", "bin.js")
+            or dsh_cli_entry.is_symlink()
+            or not dsh_cli_entry.is_file()
+        ):
+            raise DshGatewayError("DSH CLI entry is unavailable or invalid")
+        package = dsh_cli_entry.parents[1] / "package.json"
     try:
         if package.is_symlink() or package.stat().st_size > 1_048_576:
             raise DshGatewayError("DSH package metadata is unsafe")
@@ -115,6 +124,12 @@ def read_dsh_version(dsh_home: Path) -> str:
         raise
     except (OSError, UnicodeError, ValueError):
         raise DshGatewayError("DSH package metadata is unavailable") from None
+    if dsh_cli_entry is not None and (
+        not isinstance(value, dict)
+        or value.get("name") != "@deepseek-ai/dsh"
+        or value.get("bin") != {"dsh": "lib/bin.js"}
+    ):
+        raise DshGatewayError("DSH CLI entry does not match the package manifest")
     version = value.get("version") if isinstance(value, dict) else None
     if type(version) is not str:
         raise DshGatewayError("DSH package version is unavailable")
@@ -131,6 +146,7 @@ class DeepSeekHarnessWebGateway:
         launch_token: str | Callable[[], str],
         dsh_home: Path,
         expected_version: str = _DEFAULT_SUPPORTED_VERSION,
+        dsh_cli_entry: Path | None = None,
         allowed_presets: tuple[str, ...] = (),
         request_timeout_seconds: float = 120.0,
         poll_interval_seconds: float = 1.0,
@@ -143,7 +159,7 @@ class DeepSeekHarnessWebGateway:
             self._validate_launch_token(launch_token)
         if expected_version not in SUPPORTED_DSH_VERSIONS:
             raise DshGatewayError("DSH expected version is not supported")
-        installed = read_dsh_version(dsh_home)
+        installed = read_dsh_version(dsh_home, dsh_cli_entry)
         if installed != expected_version:
             raise DshGatewayError(
                 f"DSH version is unverified: expected {expected_version}, found {installed}"
@@ -188,10 +204,13 @@ class DeepSeekHarnessWebGateway:
 
     def _authenticate(self, launch_token: str) -> None:
         target = f"{self.base_url}/?token={quote(launch_token, safe='')}"
+        # HTTPX normalizes default ports before logging a request URL.
+        logged_target = str(httpx.URL(target))
         logger = logging.getLogger("httpx")
 
         def omit_auth_request(record: logging.LogRecord) -> bool:
-            return target not in record.getMessage()
+            message = record.getMessage()
+            return logged_target not in message and target not in message
 
         logger.addFilter(omit_auth_request)
         try:
@@ -212,6 +231,22 @@ class DeepSeekHarnessWebGateway:
         cookies = getattr(self._client, "cookies", None)
         if cookies is None or len(cookies) == 0:  # type: ignore[arg-type]
             raise DshGatewayError("DSH Web authentication did not establish a session")
+        if self.version == "0.3.0-rc.4":
+            names = {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"}
+            bundles = self._rpc(
+                "pluginManager/listBundles",
+                {"options": {"names": sorted(names)}},
+                refresh_auth=False,
+            )
+            if not isinstance(bundles, list) or len(bundles) != len(names) or {
+                bundle.get("name")
+                for bundle in bundles
+                if isinstance(bundle, Mapping)
+                and bundle.get("availability") == "installation"
+                and bundle.get("version") == self.version
+                and isinstance(bundle.get("name"), str)
+            } != names:
+                raise DshGatewayError("DSH live Web bundle version does not match the selected runtime")
 
     @staticmethod
     def _mapping(value: object, *, name: str) -> Mapping[str, object]:
@@ -219,8 +254,11 @@ class DeepSeekHarnessWebGateway:
             raise DshGatewayError(f"DSH returned an invalid {name}")
         return cast(Mapping[str, object], value)
 
-    def _rpc(self, method: str, args: Mapping[str, object]) -> object:
-        self._refresh_launch_session()
+    def _rpc(
+        self, method: str, args: Mapping[str, object], *, refresh_auth: bool = True
+    ) -> object:
+        if refresh_auth:
+            self._refresh_launch_session()
         rpc_id = str(uuid.uuid4())
         outcome_sensitive = method in _OUTCOME_SENSITIVE_METHODS
         body = {
@@ -337,10 +375,10 @@ class DeepSeekHarnessWebGateway:
     def _with_session_projections(
         self, row: Mapping[str, object],
     ) -> Mapping[str, object]:
-        # A freshly imported 0.2.2 session has native history but no cached
+        # An imported session can have native history but no cached
         # list hints. Ask the host to read its projections without resuming it.
         if (
-            self.version != "0.2.2-rc.1"
+            self.version not in DSH_EVENTS_AND_IMAGE_VERSIONS
             or row.get("formatStatus") != "current"
             or isinstance(self._projection_value(row, "agentPreset"), str)
         ):
@@ -414,14 +452,14 @@ class DeepSeekHarnessWebGateway:
             raise DshGatewayError("DSH session projection cursor is invalid")
         return seq
 
-    def _page(self, session_id: str, through_seq: int) -> tuple[Mapping[str, object], ...]:
+    def _page(self, session_id: str, through_seq: int | None) -> tuple[Mapping[str, object], ...]:
         value = self._mapping(
             self._rpc(
-                "session/events" if self.version == "0.2.2-rc.1" else "session/page",
+                "session/events" if self.version in DSH_EVENTS_AND_IMAGE_VERSIONS else "session/page",
                 {
                     "request": {
                         "address": {"kind": "session", "sessionId": session_id},
-                        "throughSeq": through_seq,
+                        **({"throughSeq": through_seq} if through_seq is not None else {}),
                         "maxMessages": 500,
                     }
                 },
@@ -553,7 +591,9 @@ class DeepSeekHarnessWebGateway:
         last_progress = ""
         for _ in range(self._max_polls):
             try:
-                seq = self._projection_seq(stored_session_id)
+                # RC4 can snapshot the current tail directly, including sessions
+                # whose older history has no cached projection cursor yet.
+                seq = None if self.version == "0.3.0-rc.4" else self._projection_seq(stored_session_id)
                 records = self._page(stored_session_id, seq)
                 result = self._turn_result(records, request_id=request_id)
             except DshGatewayError:
@@ -640,7 +680,7 @@ class DeepSeekHarnessWebGateway:
             f"?sessionId={quote(session_id, safe='')}"
             f"&name={quote(attachment.name, safe='')}"
         )
-        if self.version == "0.2.2-rc.1" and attachment.kind == "image":
+        if self.version in DSH_EVENTS_AND_IMAGE_VERSIONS and attachment.kind == "image":
             # New native streaming image intake normalizes/stages a vision
             # attachment. Without mediaType this endpoint stores an opaque file.
             url += f"&mediaType={quote(attachment.media_type, safe='')}"

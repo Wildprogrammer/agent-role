@@ -20,7 +20,7 @@ def test_skill_is_complete_and_exposes_only_bounded_entrypoints() -> None:
     contract = validate_skill(SKILL, frontmatter, body)
 
     assert contract.name == "agent-session-gateway"
-    assert contract.metadata["workflow-version"] == "0.9.3"
+    assert contract.metadata["workflow-version"] == "0.10.0"
     assert contract.metadata["display-name"] == "Agent Session Gateway"
     assert json.loads(contract.metadata["required-capabilities"]) == []
     assert set(workflow_entrypoints(contract.metadata)) == {
@@ -131,7 +131,13 @@ def test_managed_dsh_startup_keeps_launch_token_off_disk_and_kills_with_parent()
     assert ".stdout.log" not in script
     assert "DshRuntimeRoot" not in script
     assert "dshConfig.dsh_home" in script
-    assert "'0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1'" in script
+    assert "'0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.3.0-rc.4'" in script
+    assert "dshConfig.dsh_cli_entry" in script
+    assert "$dshManifest.name -isnot [string]" in script
+    assert "$dshManifest.bin.dsh -isnot [string]" in script
+    assert "& $ServerPython -c $serverBootstrap $serverApp" in script
+    assert "$startInfo.Environment['DSH_HOME'] = $configuredDshHome" in script
+    assert "Test-LoopbackTcpPort -Port $dshOrigin.Port" in script
     assert "CancelDshSessionOnStart" in script
     assert "desktop-cancel-session" in script
     assert "RemoveDshQueuedItemSessionOnStart" in script
@@ -156,7 +162,7 @@ def test_managed_dsh_startup_keeps_launch_token_off_disk_and_kills_with_parent()
     assert 'Remove-Item -LiteralPath "Env:$Name"' in script
     assert "turns null into an inherited empty string" in script
     assert "import plugins_func.functions.hermes_bridge; import runpy, sys" in script
-    assert "runpy.run_path($serverAppJson, run_name='__main__')" in script
+    assert "runpy.run_path(sys.argv[0], run_name='__main__')" in script
     assert "[switch]$EnableXiaoAiMcp" in script
     assert "XIAOAI_MCP_TOKEN" in script
     assert "XIAOAI_MCP_DEVICE_ID" in script
@@ -170,6 +176,9 @@ def test_managed_dsh_startup_keeps_launch_token_off_disk_and_kills_with_parent()
     assert "$mcpStartInfo.Environment.Clear()" in script
     assert "'XIAOZHI_HERMES_BINDING_STORE'" in script
     assert "$mcpStartInfo.Environment[$dshTokenEnvironmentName]" in script
+    assert "$dshTokenFileName = $dshTokenEnvironmentName + '_FILE'" in script
+    assert "IsNullOrWhiteSpace($priorDshToken) -and [string]::IsNullOrWhiteSpace($dshTokenFile)" in script
+    assert "$mcpStartInfo.Environment[$dshTokenFileName] = $dshTokenFile" in script
     for name in (
         "XIAOAI_MCP_MAX_BODY_BYTES",
         "XIAOAI_MCP_REQUESTS_PER_MINUTE",

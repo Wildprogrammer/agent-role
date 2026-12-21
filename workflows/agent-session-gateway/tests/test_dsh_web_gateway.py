@@ -29,6 +29,7 @@ class FakeClient:
         self.cookies = {"dsh": "session"}
         self.calls: list[tuple[str, dict[str, object]]] = []
         self.uploads: list[tuple[str, bytes]] = []
+        self.bundle_version = "0.3.0-rc.4"
 
     def get(self, url: str, **kwargs: object) -> FakeResponse:
         assert "secret-launch-token" in url
@@ -58,6 +59,10 @@ class FakeClient:
         method = str(body["method"])
         self.calls.append((method, body))
         values: dict[str, object] = {
+            "pluginManager/listBundles": [
+                {"name": name, "availability": "installation", "version": self.bundle_version}
+                for name in ("@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app")
+            ],
             "agentPresets/list": {
                 "presets": [
                     {"id": "assistant-agent", "name": "Role Agent", "isDefault": True},
@@ -219,25 +224,8 @@ def test_managed_launch_token_refreshes_without_rebuilding_the_gateway(tmp_path:
     assert client.logins == ["first-launch", "next-launch"]
 
 
-def test_launch_credential_is_not_logged_by_httpx(tmp_path: Path, caplog) -> None:
-    import httpx
-
-    token = "example-private-launch-value"
-    transport = httpx.MockTransport(lambda request: httpx.Response(
-        302, headers={"Location": "/", "Set-Cookie": "auth=example; Path=/"},
-    ))
-    with caplog.at_level("INFO", logger="httpx"):
-        with httpx.Client(transport=transport) as client:
-            DeepSeekHarnessWebGateway(
-                base_url="http://127.0.0.1:5000", launch_token=token,
-                dsh_home=dsh_home(tmp_path), client=client,
-            )
-            client.get("http://127.0.0.1:5000/health")
-    assert token not in caplog.text
-    assert "/health" in caplog.text
-
-
-def test_managed_token_reauthenticates_a_rejected_read_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ("0.2.0-rc.2", "0.3.0-rc.4"))
+def test_managed_token_reauthenticates_a_rejected_read_once(tmp_path: Path, version: str) -> None:
     class ExpiredClient(FakeClient):
         logins = 0
         expired = True
@@ -247,7 +235,7 @@ def test_managed_token_reauthenticates_a_rejected_read_once(tmp_path: Path) -> N
             return FakeResponse(302, None, headers={"location": "/"})
 
         def post(self, url, **kwargs):
-            if self.expired:
+            if self.expired and kwargs["json"]["method"] == "agentPresets/list":
                 self.expired = False
                 return FakeResponse(401, None)
             return super().post(url, **kwargs)
@@ -255,10 +243,31 @@ def test_managed_token_reauthenticates_a_rejected_read_once(tmp_path: Path) -> N
     client = ExpiredClient()
     adapter = DeepSeekHarnessWebGateway(
         base_url="http://127.0.0.1:5000", launch_token=lambda: "example-launch-value",
-        dsh_home=dsh_home(tmp_path), client=client,
+        dsh_home=dsh_home(tmp_path, version), expected_version=version, client=client,
     )
     assert adapter.list_agents()
     assert client.logins == 2
+    checks = [method for method, _ in client.calls if method == "pluginManager/listBundles"]
+    assert len(checks) == (2 if version == "0.3.0-rc.4" else 0)
+
+
+@pytest.mark.parametrize("port", (80, 5000))
+def test_launch_credential_is_not_logged_by_httpx(tmp_path: Path, caplog, port: int) -> None:
+    import httpx
+
+    token = "example-private-launch-value"
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        302, headers={"Location": "/", "Set-Cookie": "auth=example; Path=/"},
+    ))
+    with caplog.at_level("INFO", logger="httpx"):
+        with httpx.Client(transport=transport) as client:
+            DeepSeekHarnessWebGateway(
+                base_url=f"http://127.0.0.1:{port}", launch_token=token,
+                dsh_home=dsh_home(tmp_path), client=client,
+            )
+            client.get(f"http://127.0.0.1:{port}/health")
+    assert token not in caplog.text
+    assert "/health" in caplog.text
 
 
 def test_unsupported_expected_version_is_rejected_before_authentication(
@@ -275,7 +284,7 @@ def test_unsupported_expected_version_is_rejected_before_authentication(
         )
 
 
-@pytest.mark.parametrize("version", ("0.2.0-rc.2", "0.2.1-rc.5", "0.2.2-rc.1"))
+@pytest.mark.parametrize("version", ("0.2.0-rc.2", "0.2.1-rc.5", "0.2.2-rc.1", "0.3.0-rc.4"))
 def test_each_supported_version_passes_the_exact_version_gate(
     tmp_path: Path, version: str
 ) -> None:
@@ -297,6 +306,7 @@ def test_each_supported_version_passes_the_exact_version_gate(
         ("0.2.0-rc.2", "session/page", None),
         ("0.2.1-rc.5", "session/page", None),
         ("0.2.2-rc.1", "session/events", ["image/png"]),
+        ("0.3.0-rc.4", "session/events", ["image/png"]),
     ),
 )
 def test_version_selects_event_reader_and_image_upload(
@@ -329,7 +339,27 @@ def test_version_selects_event_reader_and_image_upload(
     assert instance.cancel_session("dsh-session-1") == "requested"
 
 
-def test_rc_022_can_list_and_continue_a_cold_imported_session(tmp_path: Path) -> None:
+def test_rc4_runtime_entry_is_separate_from_history_and_requires_live_version(tmp_path: Path) -> None:
+    home = dsh_home(tmp_path, "0.2.2-rc.1")
+    package = tmp_path / "npm" / "@deepseek-ai" / "dsh"
+    entry = package / "lib" / "bin.js"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("", encoding="utf-8")
+    (package / "package.json").write_text(json.dumps({
+        "name": "@deepseek-ai/dsh", "version": "0.3.0-rc.4", "bin": {"dsh": "lib/bin.js"}
+    }), encoding="utf-8")
+    client = FakeClient()
+    gateway = DeepSeekHarnessWebGateway(base_url="http://127.0.0.1:5000", launch_token="secret-launch-token",
+                                        dsh_home=home, dsh_cli_entry=entry, expected_version="0.3.0-rc.4", client=client)
+    assert gateway.version == "0.3.0-rc.4"
+    client.bundle_version = "0.2.2-rc.1"
+    with pytest.raises(DshGatewayError, match="live Web bundle version"):
+        DeepSeekHarnessWebGateway(base_url="http://127.0.0.1:5000", launch_token="secret-launch-token",
+                                  dsh_home=home, dsh_cli_entry=entry, expected_version="0.3.0-rc.4", client=client)
+
+
+@pytest.mark.parametrize("version", ("0.2.2-rc.1", "0.3.0-rc.4"))
+def test_can_list_and_continue_a_cold_imported_session(tmp_path: Path, version: str) -> None:
     class ColdClient(FakeClient):
         def post(self, url, **kwargs):
             response = super().post(url, **kwargs)
@@ -352,14 +382,16 @@ def test_rc_022_can_list_and_continue_a_cold_imported_session(tmp_path: Path) ->
     adapter = DeepSeekHarnessWebGateway(
         base_url="http://127.0.0.1:5000",
         launch_token="secret-launch-token",
-        dsh_home=dsh_home(tmp_path, "0.2.2-rc.1"),
-        expected_version="0.2.2-rc.1",
+        dsh_home=dsh_home(tmp_path, version),
+        expected_version=version,
         client=client,
         sleep=lambda _: None,
     )
     assert [row["id"] for row in adapter.list_sessions("assistant-agent")] == ["dsh-session-1"]
     result = adapter.send_to_session(profile="assistant-agent", stored_session_id="dsh-session-1", text="continue")
     assert result.status == "complete" and result.stored_session_id == "dsh-session-1"
+    events = next(body for method, body in client.calls if method == "session/events")
+    assert ("throughSeq" in events["payload"]["args"]["request"]) == (version == "0.2.2-rc.1")
 
 
 @pytest.mark.parametrize("admission", [None, {}, {"accepted": False}, {"accepted": "true"}])
