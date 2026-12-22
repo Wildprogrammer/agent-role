@@ -2,18 +2,17 @@
 spec_version: "1.0"
 id: "model.paddleocr"
 type: "model"
-locked_version: "3.4.0"
-version_requirement: ">=3.4.0"
-recommended_version: "3.4.0"
 official_source: "https://github.com/PaddlePaddle/PaddleOCR"
 official_docs: "https://www.paddleocr.ai/main/en/version3.x/pipeline_usage/OCR.html"
 license: "Apache-2.0"
 last_verified: "2026-07-15"
 integrity:
-  method: "sha256"
-  value: "67b28a98c8ce58668473702fa22a6053d959df1105ec430a578280356b889ba1"
-  locked_version: "3.4.0"
-  source: "https://files.pythonhosted.org/packages/32/25/75a7aa8409d9a6ece6bd7ff9a896a25b75c5a78b2948d2119ab7a99db2f2/paddleocr-3.4.0-py3-none-any.whl"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "67b28a98c8ce58668473702fa22a6053d959df1105ec430a578280356b889ba1"
+    locked_version: "3.4.0"
+    source: "https://files.pythonhosted.org/packages/32/25/75a7aa8409d9a6ece6bd7ff9a896a25b75c5a78b2948d2119ab7a99db2f2/paddleocr-3.4.0-py3-none-any.whl"
 systems:
   os: {windows: "documented", macos: "documented", linux: "documented"}
   arch: {x64: "documented", arm64: "conditional-local-smoke"}
@@ -34,8 +33,7 @@ network:
   required_for_core_use: false
 data_access: ["explicit local image inputs", "explicit local model directories", "explicit local model manifest", "explicit output path when requested"]
 installation:
-  policy: "user-managed"
-  scope: "global-runtime"
+  scope: "workspace-workflow"
   methods: ["existing", "manual", "pip", "uv"]
 ---
 # PaddleOCR
@@ -62,7 +60,7 @@ doctor 先检查显式 Python、模型目录和 manifest，再在导入 `paddleo
 
 ## 各系统安装
 
-这是使用者管理的运行时。可由使用者用手动方式、`pip` 或 `uv` 安装固定版本，并自行准备检测、识别和可选方向模型目录。Agent 缺少环境时只提供中文指导，不执行安装或模型下载。
+普通 Python 依赖可在专用环境自主准备，检查 PaddlePaddle 平台兼容性并验证导入。模型下载、驱动和已有共享环境改动须获得明确授权。
 
 ## 调用示例和成功判据
 

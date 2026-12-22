@@ -1,10 +1,12 @@
 # 独立运行副本
 
-新的完整部署使用请求顶层 `runtime`，DSH 和 Hermes 共用此机制。默认模式是 `system-source`：系统 Python 运行版本化 Hub 源码副本，不创建 venv。只有用户明确要求隔离时才使用 `isolated` 私有环境。省略 runtime 只为兼容旧版引用式部署，不能称为完整独立部署。能力入口、依赖版本仍取自各工作流及项目 `pyproject.toml`，不维护第二份依赖 YAML。
+新的完整部署使用请求顶层 `runtime`，DSH 和 Hermes 共用此机制。默认模式是 `system-source`：系统 Python 运行版本化 Hub 源码副本，不创建 venv。有隔离需求或依赖冲突可自主选择 `isolated` 私有环境，写入同一次部署预览。省略 runtime 只为兼容旧版引用式部署，不能称为完整独立部署。能力入口、依赖版本仍取自各工作流及项目 `pyproject.toml`，不维护第二份依赖 YAML。
 
 ## 准备与输入
 
-主 Agent 选择宿主所在机器支持的系统 Python，不能选开发仓库里的虚拟环境。默认请求包含 `mode: system-source`、`python`、已准备的 `wheelhouse` 和新的 `destination`；本次所选工作流若声明专用哈希锁，还在 `requirement_locks` 中引用这些既有绝对路径。工作流使用系统 Python 把项目依赖与所选哈希锁离线安装到版本副本的 `packages/`；不安装、升级或卸载系统全局包。
+主 Agent 选择宿主所在机器支持的系统 Python，不能选开发仓库里的虚拟环境。默认请求包含 `mode: system-source`、`python`、已准备的 `wheelhouse` 和新的 `destination`；本次所选工作流若须复现专用哈希锁，还在 `requirement_locks` 中引用这些既有绝对路径。工作流使用系统 Python 把项目依赖与所选哈希锁离线安装到版本副本的 `packages/`；不安装、升级或卸载系统全局包。
+
+只添加本次选用的包。未锁定的普通 PyPI 依赖通过 `runtime-wheels --requirement "lancedb>=0.37.1"` 等可重复参数准备，在请求中同步填写 `"requirements": ["lancedb>=0.37.1"]` 到 `runtime` 对象。按实际平台选取最新稳定兼容 wheel，核对官方来源和制品摘要，拒绝 URL、路径、条件标记和 pip 选项。完整哈希锁仍用 `--requirement-lock` 与 `requirement_locks`。同一依赖不要重复指定。预览绑定文件 SHA-256，应用只用本地 wheelhouse。安装后核对副本中的发行包版本与 `runtime-ready.json`，再用目标工作流执行最小功能验证。全局包变更和部署本身的授权范围分别核对，同一授权不重复询问。
 
 首次使用或依赖变化时，用 `runtime-wheels` 将项目声明的依赖及构建依赖下载到 Hub workspace；此操作从 PyPI 下载 wheel，不安装全局包、不修改宿主。`system-source` 与 `isolated` 都使用 wheelhouse；已有适配当前 Python/系统的 wheelhouse 可以复用，不必重复下载。
 
@@ -31,7 +33,7 @@ python <HUB_ROOT>/workflows/specialized-agent-deployment/scripts/specialized_age
 - `hub/`：根 Skill、包元数据、完整 `src/agent_workflow_hub/` 实现、capability/adapter 说明，以及本次所选 Skill 的脚本、模板、角色、参考文件等固定快照。
 - `run-workflow-hub.py`：system-source Hub CLI 启动器，强制从副本 `hub/src` 导入 Hub，并优先从副本 `packages/` 导入依赖。
 - `run-workflow-script.py`：system-source 工作流脚本启动器，只接受副本 `hub/workflows/` 下的相对 Python 路径，并使用同一组副本源码和依赖。
-- `runtime-requirements/`：复制本次所选工作流的既有哈希锁；安装使用 `--require-hashes`，不把它们改写成第二份依赖清单。
+- `runtime-requirements/`：保留本次所选工作流的原始哈希锁。下载及离线安装通用依赖时用派生的 `constraints.txt` 约束重叠包，防止同一副本混装多个版本。锁定包仍按原锁执行 `--require-hashes`，安装后逐项核对版本并写入回执。
 - `wheelhouse/`：两种模式都复制预览绑定的 wheel；system-source 以 `pip --target` 安装到副本 `packages/`。
 - `venv/`：仅 isolated 模式生成；以普通安装而非 editable 安装 Hub，不复制开发 `.venv`。
 - `runtime-ready.json`：安装、导入、文件摘要与 Hub MCP 握手/工具发现结果。

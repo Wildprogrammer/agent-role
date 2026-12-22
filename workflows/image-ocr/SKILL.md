@@ -1,7 +1,7 @@
 ---
 name: image-ocr
 description: Use when an agent without visual understanding needs reading-order plain text from explicitly provided local image files through a local OCR engine.
-compatibility: Agent Workflow Hub spec 1.0; requires a user-managed local Umi-OCR/PaddleOCR-json executable for the default engine. Python PaddleOCR and Tesseract are explicit user-selected alternatives.
+compatibility: Agent Workflow Hub spec 1.0; requires a configured local Umi-OCR/PaddleOCR-json executable for the default engine. Python PaddleOCR and Tesseract are explicit user-selected alternatives.
 metadata:
   spec-version: "1.0"
   workflow-version: "0.2.0"
@@ -50,8 +50,7 @@ metadata:
 迁移文件或改变默认选择。默认 Umi-OCR 引擎要求本地 `PaddleOCR-json` 可执行文件及
 同目录的 `PPOCR_api.py`；Agent 通过该随包 API 启动隐藏的本地 JSON 管道，并强制关闭
 MKL-DNN，以避免部分 CPU Paddle 运行时兼容问题。Agent 不操作 Umi-OCR GUI。模型、
-运行时、可执行文件和语言数据均不自动安装，也不自动下载模型。缺失时返回
-`needs-dependency` 并提供中文安装/配置指导。
+语言模型和桌面安装需要明确授权。普通运行时依赖、便携 CLI 可在专用环境按需获取并核验。只读检测缺失时返回 `needs-dependency`，说明需要的准备步骤。
 
 `model.paddleocr` 是可选本地备用：使用者必须提供固定版本 Python、检测模型目录、识别模型目录、可选方向模型目录和与其路径/哈希绑定的 manifest；worker 在导入前必须设置 `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True`。`cli.tesseract` 是另一项可选备用，必须显式指定可执行文件和语言数据并通过 doctor。Umi-OCR 不可用不会自动切换到 Python PaddleOCR、Tesseract 或云端 OCR。
 

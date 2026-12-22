@@ -10,6 +10,8 @@ from pathlib import Path
 
 from . import __version__
 from .catalog import RepositoryCatalogError, load_repository_catalog
+from .contracts import INSTALLATION_SCOPES
+from .installation import ACTIONS, plan_installation
 from .config_init import ConfigInitError, initialize_config
 from .doctor import WorkflowDoctorError, doctor, workflow_doctor
 from .jenkins_mcp.server import run_jenkins_mcp
@@ -57,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("workflow")
     inspect_parser.add_argument("--host", required=True)
     inspect_parser.add_argument("root")
+    plan = subparsers.add_parser("install-plan", help="classify a setup action without installing")
+    plan.add_argument("--action", required=True, choices=sorted(ACTIONS))
+    plan.add_argument("--scope", required=True, choices=sorted(INSTALLATION_SCOPES))
+    plan.add_argument("--changes-shared", action="store_true")
     doctor_parser = subparsers.add_parser("doctor")
     doctor_parser.add_argument("--host", required=True)
     doctor_parser.add_argument("--workflow")
@@ -123,6 +129,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code)
+    if args.command == "install-plan":
+        try:
+            result = plan_installation(args.scope, args.action, changes_shared=args.changes_shared)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, sort_keys=True))
+        return 0
     if args.command == "validate":
         root = Path(os.path.abspath(args.root))
         issues = validate_repository(root, require_project_markers=True)
@@ -192,8 +206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "recommended_version": capability.recommended_version,
                     "installation": {
                         "scope": installation["scope"],
-                        "policy": installation["policy"],
-                        "methods": list(installation["methods"]),
+                        "methods": list(installation.get("methods", ())),
                     },
                 }
             )

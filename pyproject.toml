@@ -7,7 +7,7 @@ name = "agent-workflow-hub"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-  "cryptography>=44,<47",
+  "cryptography>=44,<51",
   "httpx>=0.28,<1",
   "mcp==1.27.2",
   "PyYAML>=6.0,<7",

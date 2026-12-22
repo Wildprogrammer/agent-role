@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import base64
 import dataclasses
-import importlib.metadata
 import json
 import os
 import re
@@ -12,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..installation import compatible_import
 from .config import ConfigError, load_config, load_request
 from .connections import ConnectionManager
 from .forwarding import ForwardService
@@ -25,10 +25,7 @@ from .transfers import (
 
 
 def asyncssh_version() -> str | None:
-    try:
-        return importlib.metadata.version("asyncssh")
-    except importlib.metadata.PackageNotFoundError:
-        return None
+    return compatible_import("asyncssh", ">=2.24.0")
 
 
 def build_service(config_path: Path) -> SSHOperationsService:

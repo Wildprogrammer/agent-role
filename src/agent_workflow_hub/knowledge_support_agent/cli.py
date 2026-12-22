@@ -13,6 +13,8 @@ from typing import Mapping, Sequence
 
 import httpx
 
+from ..installation import compatible_import
+
 from .contracts import (
     KnowledgeSupportContractError,
     database_path,
@@ -138,8 +140,9 @@ def _service_from_config(config) -> KnowledgeSupportService:
 
 
 def _dependency_health(config) -> dict[str, object]:
+    lancedb_version = compatible_import("lancedb", ">=0.37.1")
     dependencies = {
-        "lancedb": importlib.util.find_spec("lancedb") is not None,
+        "lancedb": lancedb_version is not None,
         "python_docx": importlib.util.find_spec("docx") is not None,
         "pypdf": importlib.util.find_spec("pypdf") is not None,
     }
@@ -148,6 +151,7 @@ def _dependency_health(config) -> dict[str, object]:
         "agent_id": config.agent_id,
         "database": str(database_path(config)),
         "dependencies": dependencies,
+        "lancedb_version": lancedb_version,
         "embedding": {
             "endpoint": config.embedding.base_url,
             "model": config.embedding.model,
@@ -167,7 +171,7 @@ def _dependency_health(config) -> dict[str, object]:
     }
     if not dependencies["lancedb"]:
         result["status"] = "needs_dependency"
-        result["actions"] = ["prepare the workflow's locked Python runtime"]
+        result["actions"] = ["prepare a compatible workflow Python runtime"]
         return result
     try:
         with httpx.Client(timeout=2.0, trust_env=False) as client:

@@ -46,12 +46,10 @@ CAPABILITY_FIELDS = {
     "spec_version",
     "id",
     "type",
-    "locked_version",
     "official_source",
     "official_docs",
     "license",
     "last_verified",
-    "recommended_version",
     "integrity",
     "systems",
     "hosts",
@@ -69,26 +67,12 @@ CAPABILITY_HOST_STATES = {
     "unverified",
     "unsupported",
 }
-INSTALLATION_POLICIES = {"agent-managed", "user-managed"}
 INSTALLATION_SCOPES = {
     "workspace-shared",
     "workspace-workflow",
     "global-runtime",
     "system",
 }
-INSTALLATION_METHODS = {
-    "existing",
-    "manual",
-    "official-artifact",
-    "package-manager",
-    "pip",
-    "uv",
-    "npm",
-    "git",
-}
-AGENT_MANAGED_METHODS = {"existing", "official-artifact", "pip", "uv", "npm", "git"}
-AGENT_MANAGED_GLOBAL_METHODS = {"existing", "pip", "uv", "npm"}
-USER_MANAGED_METHODS = INSTALLATION_METHODS
 FLOATING_VERSION_COMPONENTS = {
     "latest",
     "snapshot",
@@ -159,8 +143,8 @@ class CapabilityContract:
     body: str
 
     @property
-    def locked_version(self) -> str:
-        return cast(str, self.frontmatter["locked_version"])
+    def locked_version(self) -> str | None:
+        return self.frontmatter.get("locked_version")
 
     @property
     def version_requirement(self) -> str | None:
@@ -168,8 +152,8 @@ class CapabilityContract:
         return cast("str | None", value)
 
     @property
-    def recommended_version(self) -> str:
-        return cast(str, self.frontmatter["recommended_version"])
+    def recommended_version(self) -> str | None:
+        return self.frontmatter.get("recommended_version")
 
     @property
     def installation(self) -> Mapping[str, Any]:
@@ -395,6 +379,19 @@ def _validate_integrity(
     integrity: Any,
     locked_version: Any,
 ) -> None:
+    if isinstance(integrity, Mapping) and integrity.get("method") == "official-release":
+        # A previously verified artifact is evidence for those exact bytes only.
+        # Resolution of a new release still requires its own integrity evidence.
+        if locked_version is not None or set(integrity) - {"method", "reference"}:
+            raise ContractError("official-release requires an unlocked capability and optional reference")
+        if "reference" in integrity:
+            reference = integrity["reference"]
+            if not isinstance(reference, Mapping):
+                raise ContractError("integrity.reference must identify a verified artifact")
+            version = reference.get("locked_version")
+            _validate_locked_version(version)
+            _validate_integrity(reference, version)
+        return
     if not isinstance(integrity, Mapping) or not all(
         _is_nonblank_string(integrity.get(field)) for field in ("method", "value")
     ):
@@ -486,7 +483,7 @@ def _validate_integrity(
             )
     else:
         raise ContractError(
-            "integrity.method must be git-commit, sha256, or npm-sha512 "
+            "integrity.method must be git-commit, sha256, npm-sha512 or official-release "
             "for spec_version 1.0"
         )
 
@@ -514,10 +511,10 @@ def _validate_capability_fields(frontmatter: Mapping[str, Any]) -> None:
     for field in ("official_source", "official_docs"):
         _validate_https_url(field, frontmatter[field])
 
-    _validate_integrity(frontmatter["integrity"], frontmatter["locked_version"])
+    _validate_integrity(frontmatter["integrity"], frontmatter.get("locked_version"))
     _validate_version_compatibility(
         frontmatter.get("version_requirement"),
-        frontmatter["recommended_version"],
+        frontmatter.get("recommended_version"),
     )
 
     systems = frontmatter["systems"]
@@ -568,8 +565,9 @@ def _validate_version_compatibility(
             raise ContractError(
                 "version_requirement must be a >=X.Y.Z minimum version requirement"
             )
-    if not _is_nonblank_string(recommended_version) or not RECOMMENDED_VERSION.fullmatch(
-        recommended_version
+    if recommended_version is not None and (
+        not _is_nonblank_string(recommended_version)
+        or not RECOMMENDED_VERSION.fullmatch(recommended_version)
     ):
         raise ContractError(
             "recommended_version must be an exact X.Y.Z version"
@@ -580,64 +578,21 @@ def _validate_installation(installation: Any) -> None:
     if not isinstance(installation, Mapping):
         raise ContractError("installation must be a mapping")
 
-    required = {"policy", "scope", "methods"}
-    missing = required - set(installation)
-    if missing:
-        raise ContractError(
-            f"installation missing required fields: {sorted(missing)}"
-        )
-
-    policy = installation["policy"]
-    scope = installation["scope"]
-    methods = installation["methods"]
-    if not _is_nonblank_string(policy):
-        raise ContractError("installation.policy must be a nonblank string")
-    if not _is_nonblank_string(scope):
-        raise ContractError("installation.scope must be a nonblank string")
-    if policy not in INSTALLATION_POLICIES:
-        raise ContractError(
-            "installation.policy must be agent-managed or user-managed"
-        )
-    if scope not in INSTALLATION_SCOPES:
+    scope = installation.get("scope")
+    if not _is_nonblank_string(scope) or scope not in INSTALLATION_SCOPES:
         raise ContractError(
             "installation.scope must be workspace-shared, workspace-workflow, "
             "global-runtime, or system"
         )
+    # Legacy 1.0 descriptors may still be present in deployed snapshots.
+    # Neither a legacy owner nor a list of tools grants installation authority.
+    if "policy" in installation and installation["policy"] not in ("agent-managed", "user-managed"):
+        raise ContractError("invalid legacy installation.policy")
+    methods = installation.get("methods", [])
     if not _is_string_list(methods) or len(set(methods)) != len(methods):
-        raise ContractError(
-            "installation.methods must be a unique list of nonblank strings"
-        )
-    unknown_methods = set(methods) - INSTALLATION_METHODS
-    if unknown_methods:
-        raise ContractError(
-            f"installation.methods contains unsupported values: {sorted(unknown_methods)}"
-        )
-    if "existing" not in methods:
-        raise ContractError("installation.methods must include existing for detection")
-
-    if policy == "agent-managed":
-        if scope == "system":
-            raise ContractError(
-                "agent-managed installation.scope must stay inside the workspace"
-            )
-        allowed_methods = (
-            AGENT_MANAGED_GLOBAL_METHODS
-            if scope == "global-runtime"
-            else AGENT_MANAGED_METHODS
-        )
-        disallowed = set(methods) - allowed_methods
-        if disallowed:
-            raise ContractError(
-                "agent-managed installation.methods cannot include "
-                f"{sorted(disallowed)}"
-            )
-        return
-
-    disallowed = set(methods) - USER_MANAGED_METHODS
-    if disallowed:
-        raise ContractError(
-            "user-managed installation.methods cannot include " f"{sorted(disallowed)}"
-        )
+        raise ContractError("installation.methods must be a unique list of nonblank strings")
+    if any(not SKILL_NAME.fullmatch(method) for method in methods):
+        raise ContractError("installation.methods accepts tool names only, not commands")
 
 
 def _freeze(value: Any, active: set[int] | None = None) -> Any:
@@ -742,7 +697,10 @@ def validate_capability(
     if missing:
         raise ContractError(f"Capability missing required fields: {sorted(missing)}")
 
-    _validate_locked_version(frontmatter["locked_version"])
+    if "locked_version" in frontmatter:
+        _validate_locked_version(frontmatter["locked_version"])
+    if "recommended_version" in frontmatter and frontmatter["recommended_version"] is None:
+        raise ContractError("recommended_version must be an exact X.Y.Z version")
     _validate_capability_fields(frontmatter)
 
     hosts = frontmatter["hosts"]
@@ -762,7 +720,11 @@ def validate_capability(
     if not isinstance(body, str) or not body.strip():
         raise ContractError("Capability body must not be empty")
 
-    frozen_frontmatter = cast(Mapping[str, Any], _freeze(frontmatter))
+    installation = dict(frontmatter["installation"])
+    installation.pop("policy", None)
+    frozen_frontmatter = cast(
+        Mapping[str, Any], _freeze({**frontmatter, "installation": installation})
+    )
     frozen_hosts = cast(Mapping[str, str], frozen_frontmatter["hosts"])
     return CapabilityContract(
         capability_id,

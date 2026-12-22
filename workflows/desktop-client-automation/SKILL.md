@@ -103,7 +103,7 @@ python <HUB_ROOT>/workflows/desktop-client-automation/scripts/desktop_client_aut
 python <HUB_ROOT>/workflows/desktop-client-automation/scripts/desktop_client_automation.py click-image --desktop --display-id primary --template 'C:\absolute\desktop-icon.png' --evidence-dir 'C:\absolute\evidence' --action-id 'select-desktop-icon' --threshold 0.85 --timeout-seconds 10
 ```
 
-Airtest 使用 `python.airtest` 能力契约和 `workspace/workflows/desktop-client-automation/runtime/` 下的工作流私有 CPython 3.11 运行时。先以 `uv venv` 创建该目录，再按完整哈希锁安装；启动脚本发现该解释器后会整进程切换过去，绝不把 3.11 的 `site-packages` 注入系统 Python。AirtestIDE 不是依赖；系统 Python 3.13 与 Airtest 1.4.3 的锁定 NumPy/OpenCV 组合不兼容时不得强装。只复制 Skill 目录不包含 Hub 编译器和私有运行时。
+Airtest 使用 `python.airtest` 能力契约和 `workspace/workflows/desktop-client-automation/runtime/` 下的工作流私有 CPython 3.11 运行时。缺失时可自主用 `uv venv` 等创建该目录，再按完整哈希锁安装；启动脚本发现该解释器后会整进程切换过去，绝不把 3.11 的 `site-packages` 注入系统 Python。AirtestIDE 不是依赖；系统 Python 3.13 与 Airtest 1.4.3 的锁定 NumPy/OpenCV 组合不兼容时不得强装。只复制 Skill 目录不包含 Hub 编译器和私有运行时。
 
 ## 系统修改与权限影响
 

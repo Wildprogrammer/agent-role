@@ -59,7 +59,7 @@ def test_cua_driver_capability_is_pinned_and_cross_platform() -> None:
     capability = load_repository_catalog(REPOSITORY_ROOT).capabilities[
         "mcp.cua-driver"
     ]
-    assert capability.locked_version == "0.23.2"
+    assert capability.locked_version is None
     assert capability.frontmatter["version_requirement"] == ">=0.23.2"
     assert capability.recommended_version == "0.23.2"
     assert capability.frontmatter["official_source"] == "https://github.com/trycua/cua"
@@ -69,7 +69,7 @@ def test_cua_driver_capability_is_pinned_and_cross_platform() -> None:
         "macos": "documented",
         "linux": "documented-upstream-not-workflow-v1",
     }
-    assert capability.installation["policy"] == "user-managed"
+    assert "policy" not in capability.installation
     assert capability.installation["scope"] == "system"
     assert capability.installation["methods"] == (
         "existing",

@@ -2,18 +2,17 @@
 spec_version: "1.0"
 id: "cli.umi-ocr"
 type: "cli"
-locked_version: "sha256:965e5249ba6bf883004532434e7983de41d737b70335d1d64c56788822a019b6"
-version_requirement: ">=2.1.5"
-recommended_version: "2.1.5"
 official_source: "https://github.com/hiroi-sora/Umi-OCR"
 official_docs: "https://github.com/hiroi-sora/PaddleOCR-json"
 license: "MIT"
 last_verified: "2026-07-16"
 integrity:
-  method: "sha256"
-  value: "965e5249ba6bf883004532434e7983de41d737b70335d1d64c56788822a019b6"
-  locked_version: "sha256:965e5249ba6bf883004532434e7983de41d737b70335d1d64c56788822a019b6"
-  source: "local Umi-OCR 2.1.5 PaddleOCR-json.exe smoke-tested on Windows x64"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "965e5249ba6bf883004532434e7983de41d737b70335d1d64c56788822a019b6"
+    locked_version: "sha256:965e5249ba6bf883004532434e7983de41d737b70335d1d64c56788822a019b6"
+    source: "local Umi-OCR 2.1.5 PaddleOCR-json.exe smoke-tested on Windows x64"
 systems:
   os: {windows: "verified", linux: "conditional", macos: "unsupported"}
   arch: {x64: "verified", arm64: "unsupported"}
@@ -34,7 +33,6 @@ network:
   required_for_core_use: false
 data_access: ["explicit local image inputs", "explicit local PaddleOCR-json executable", "adjacent bundled local models", "explicit output path when requested"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "git"]
 ---
@@ -62,7 +60,7 @@ doctor 使用使用者明确给出的绝对可执行文件路径及同目录 `PP
 
 ## 各系统安装
 
-这是使用者管理的软件。可使用已安装版本、上游发行包、手动部署或受控 `git clone` 获得；Agent 不自动下载、安装或更新 Umi-OCR、PaddleOCR-json 或模型。Windows x64 使用对应 `PaddleOCR-json.exe` 和同目录 API；Linux x64 使用相应入口和同目录模型；不支持的 macOS/ARM64 不提供安装承诺。
+可以复用兼容版本，按需获取并验证官方仓库或便携 CLI。桌面应用安装、模型下载与修改共享环境须明确授权。
 
 ## 调用示例和成功判据
 

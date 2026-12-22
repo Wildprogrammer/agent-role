@@ -65,7 +65,7 @@ def test_skill_preserves_native_dufs_instead_of_reimplementing_it() -> None:
 def test_skill_keeps_install_and_run_authorization_separate() -> None:
     body = SKILL.read_text(encoding="utf-8")
 
-    assert "安装确认只授权" in body
+    assert "安装权限不包含启动" in body
     assert "启动确认只授权" in body
     assert "防火墙、系统服务和网络配置不属于本工作流的隐含授权" in body
 
@@ -86,13 +86,12 @@ def test_skill_bounds_basic_fallback_and_public_tunnel() -> None:
         assert text in body
 
 
-def test_ngrok_is_optional_and_user_managed() -> None:
+def test_ngrok_is_optional_and_supports_private_install() -> None:
     capability = load_repository_catalog(ROOT).capabilities["cli.ngrok"]
 
-    assert capability.locked_version == "3.39.9"
+    assert capability.locked_version is None
     assert capability.frontmatter["installation"] == {
-        "policy": "user-managed",
-        "scope": "system",
+        "scope": "workspace-workflow",
         "methods": ("existing", "manual", "official-artifact", "package-manager"),
     }
     assert capability.frontmatter["detect"]["command"] == "ngrok --version"

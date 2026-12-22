@@ -78,10 +78,7 @@ GUI 可作为辅助通道，用于预览、导入、参数设置、交互修改�
 `needs_user_validation`，交付已有产物和简短检查项，由用户确认；不得静默成功或重复
 尝试 GUI。
 
-Blender and slicer applications are `user-managed` system setup. Bambu Studio,
-PrusaSlicer 和 OrcaSlicer 都先只读检测，再由用户选择并完成安装。检测结果
-必须记录每个 capability 的 `version_requirement` minimum 和
-`recommended_version`；推荐版本不否定已经验证的兼容版本。
+Blender and slicer applications require authorization for desktop installation. 先只读检测并验证功能。按需声明 `version_requirement` minimum 和 `recommended_version`，已有版本满足实际约束即可复用。
 
 若没有可用环境，只能在明确批准的运行目录生成 `INSTALLATION-GUIDE.md`，
 使用当前用户语言调用：
@@ -101,7 +98,7 @@ Agent 重新做只读检测；`DISABLE_TELEMETRY=true`。
 
 ## 系统修改与权限影响
 
-Agent 不安装 user-managed 桌面软件，不修改包管理器、MCP 宿主或打印机配置。
+在共享工作区新目录获取必要的官方 MCP 源码可自主完成。桌面软件、系统安装、宿主 MCP 注册与打印机配置须有对应的明确授权。
 执行任何工具前说明网络、磁盘、遥测和写入范围。
 
 ## 执行步骤

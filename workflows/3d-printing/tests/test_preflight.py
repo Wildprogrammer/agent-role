@@ -215,10 +215,10 @@ def test_preflight_writes_localized_user_installation_guidance_only_to_explicit_
 
     text = guide.read_text(encoding="utf-8")
     assert "Agent 可将锁定提交的 MCP 源码克隆" in text
-    assert "Agent 不会安装桌面软件" in text
+    assert "桌面软件与系统变更须获得明确授权" in text
     assert "`app.blender`：missing" in text
-    assert "blender-5.1.2-windows-x64.zip" in text
-    assert "345bedea7b0acf7cc9666423d8553f9129622aea34ded65c23e8cb70f83f14ff" in text
+    assert "https://download.blender.org/release/" in text
+    assert "official-release" in text and "None" not in text
     assert "锁定提交" in text
     assert "不要从本指南运行系统包管理器、安装程序或 Git 克隆。" in text
 

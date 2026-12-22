@@ -79,7 +79,7 @@ def validate_model_manifest(
     *,
     expected_revision: str | None = None,
 ) -> str:
-    """Verify a user-managed model cache manifest without downloading anything."""
+    """Verify a configured model cache manifest without downloading anything."""
 
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

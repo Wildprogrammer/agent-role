@@ -2,18 +2,19 @@
 spec_version: "1.0"
 id: "app.orcaslicer"
 type: "app"
-locked_version: "v2.4.2"
 version_requirement: ">=2.4.2"
 recommended_version: "2.4.2"
-official_source: "https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.4.2"
+official_source: "https://github.com/OrcaSlicer/OrcaSlicer/releases"
 official_docs: "https://www.orcaslicer.com/"
 license: "AGPL-3.0"
 last_verified: "2026-07-10"
 integrity:
-  method: "sha256"
-  value: "f602f9d646f49bee387d8f342a0193a7ef20756eabb845e19795c5a62b90a58a"
-  locked_version: "v2.4.2"
-  source: "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.4.2/OrcaSlicer_Windows_Installer_V2.4.2_x64.exe"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "f602f9d646f49bee387d8f342a0193a7ef20756eabb845e19795c5a62b90a58a"
+    locked_version: "v2.4.2"
+    source: "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.4.2/OrcaSlicer_Windows_Installer_V2.4.2_x64.exe"
 systems:
   os: {windows: "verified-artifact", macos: "documented", linux: "documented"}
   arch: {x64: "verified-artifact", arm64: "documented"}
@@ -32,7 +33,6 @@ network:
   cloud_sync_default: "disabled"
 data_access: ["local model", "local printer/material profile", "local G-code"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "manual"
@@ -46,9 +46,7 @@ models.
 
 ## Install
 
-This is a `user-managed` system capability. The Agent performs read-only
-detection and provides guidance in the active user's language; the user chooses
-and performs any download, installer, or package-manager setup.
+Detect and smoke-test existing software first. Desktop installation and system changes require explicit authorization. Verify the chosen official release before use.
 
 Use OrcaSlicer's official website or GitHub release page. Verify the selected
 release asset SHA-256 before use.
@@ -68,7 +66,7 @@ smoke test and remains unavailable in this record.
 ## Known limitations
 
 This capability is `manual` until a stable, documented automation invocation is
-proved for the locked version on the target system.
+proved for the selected version on the target system.
 
 ## Alternatives
 
@@ -86,7 +84,7 @@ workflow outputs unless separately selected and confirmed.
 
 ## 官方获取与文档
 
-官方网站声明官方站点和 GitHub release；本记录锁定 GitHub release `v2.4.2`。
+官方网站声明官方站点和 GitHub release；本记录验证过 GitHub release `v2.4.2`。
 
 ## 系统、架构、运行时和硬件支持
 
@@ -118,7 +116,7 @@ Windows x64 installer SHA 已记录；其他系统和自动化入口需要单独
 
 ## 已知限制
 
-没有锁定版本 smoke 前不得自动化。
+没有实际版本 smoke 前不得自动化。
 
 ## 替代能力
 

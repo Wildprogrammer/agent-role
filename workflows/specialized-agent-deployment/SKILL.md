@@ -4,7 +4,7 @@ description: Use when one existing primary workflow and explicitly selected supp
 compatibility: Agent Workflow Hub spec 1.0; supports existing Hermes Profiles, DeepSeek Harness Web user Presets, and WorkBuddy local workspace Skills.
 metadata:
   spec-version: "1.0"
-  workflow-version: "0.9.0"
+  workflow-version: "0.10.0"
   display-name: "Specialized Agent Deployment"
   execution-modes: '["single-agent"]'
   no-multi-agent-fallback: "serial"
@@ -28,7 +28,7 @@ metadata:
 
 ## 非目标
 
-不安装或修改宿主程序本身，不安装全局依赖，不改变全局默认 Agent/Preset，不提供 headless 部署路径。独立部署可在预览指定的新版本目录准备 Hub 源码与副本本地依赖；只有用户明确选择 `isolated` 时才创建私有 Python 环境。不因此扩大到任意应用或模型安装。Hermes 完整启用会迁移已确认的模型配置和过滤平台及 Gateway 入口凭据后的环境变量；凭据值不得进入 Hub 输出、manifest、日志、命令参数、Git 或模型上下文。缺少可运行前提时只输出指导态。
+本工作流不安装或修改宿主程序本身，只交付部署副本。修改宿主程序、全局安装或变更共享运行时需对应明确授权。不改变全局默认 Agent/Preset，不提供 headless 部署路径。独立部署可在预览指定的新版本目录准备 Hub 源码与副本本地依赖；需要隔离时可自主选择 `isolated`，在部署预览中列出私有 Python 环境。不因此扩大到任意应用或模型安装。Hermes 完整启用会迁移已确认的模型配置和过滤平台及 Gateway 入口凭据后的环境变量；凭据值不得进入 Hub 输出、manifest、日志、命令参数、Git 或模型上下文。缺少可运行前提时只输出指导态。
 
 ## 输入
 
@@ -46,7 +46,7 @@ DeepSeek Harness 需要持续业务协作时，目标 Preset 提供固定 `ask_b
 
 DSH/Hermes 选择需要 MCP 的工作流时，将按所属 Skill 核实的启动映射放入 `host_options.mcp_servers`，字段及示例见各宿主适配说明。这是本次宿主接入参数，不是新的工作流依赖清单；缺少已选工作流声明的 MCP 映射时，preview 会明确列出缺失项，不再生成一个只有 Skill 文件的可执行计划。
 
-新的完整部署须使用顶层 `runtime`，默认使用系统 Python 和 `system-source`，同时复制版本化 Hub 源码、全部所选资源，并把已准备 wheelhouse 中的项目依赖及本次所选工作流声明的哈希锁依赖离线安装到副本 `packages/`；`requirement_locks` 只引用所选工作流已有的权威锁文件，不建立重复依赖清单。用户明确要求隔离时才选 `isolated` 并创建私有环境。两种模式都不依赖开发目录；系统模式不覆盖系统 Python 中已有包，也不写系统 site-packages。只在兼容旧请求或用户明确选用引用式部署时省略 runtime。配置、用户数据与大型模型迁移单独按本次范围处理，且不增加确认门。具体见 [独立运行副本](references/standalone-runtime.md)。
+新的完整部署须使用顶层 `runtime`，默认使用系统 Python 和 `system-source`，同时复制版本化 Hub 源码、全部所选资源，把 wheelhouse 中的项目依赖、本次选用的 `runtime.requirements` 和需要复现的哈希锁依赖离线安装到副本 `packages/`；`requirement_locks` 只引用所选工作流已有的权威锁文件，不建立重复依赖清单。发生依赖冲突或需私有环境时可选择 `isolated`，无需为建环境单独确认。两种模式都不依赖开发目录；系统模式不覆盖系统 Python 中已有包，也不写系统 site-packages。只在兼容旧请求或用户明确选用引用式部署时省略 runtime。配置、用户数据与大型模型迁移单独按本次范围处理，且不增加确认门。具体见 [独立运行副本](references/standalone-runtime.md)。
 
 主 Agent 必须完整读取主工作流的 `SKILL.md`，从正文语义识别其明确声明需要的固定关联工作流，并与用户点名的辅助 Skill 一起显式传入请求。不得新增依赖 YAML；部署 manifest 不是工作流依赖权威，也不能替代主工作流正文。
 

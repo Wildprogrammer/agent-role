@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tomllib
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from collections.abc import Mapping
 
-from .contracts import DeploymentRequest, SkillSnapshot, canonical_sha256
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+
+from .contracts import DeploymentRequest, SkillSnapshot, canonical_sha256, runtime_requirements
 from .sources import _assert_no_reparse_ancestry, _source_files, _stable_read, resolve_skill_source
 
 
@@ -60,11 +65,69 @@ def workflow_runner_bytes() -> bytes:
     ).encode("utf-8")
 
 
+_LOCK_INDEXES = {
+    "--index-url https://pypi.org/simple",
+    "--extra-index-url https://pypi.org/simple",
+    "--index-url https://download.pytorch.org/whl/cpu",
+    "--index-url https://download.pytorch.org/whl/cu121",
+}
+_LOCK_LINE = re.compile(r"([\w.-]+==[a-zA-Z0-9_.+-]+)(?:\s+--hash=sha256:[a-fA-F0-9]{64})+", re.ASCII)
+
+
+def _check_release_locks(
+    paths: tuple[Path, ...], requirements: list[str],
+) -> tuple[dict[Path, str], dict[str, str]]:
+    """Check the same bytes used for staging. Reject nested files, URLs and options."""
+    constraints = [Requirement(item) for item in requirements]
+    versions: dict[str, str] = {}
+    digests = {}
+    for path in paths:
+        _assert_no_reparse_ancestry(path)
+        if not path.is_file():
+            raise RuntimeBundleError(f"runtime requirement lock is missing: {path}")
+        raw, _ = _stable_read(path)
+        digests[path] = hashlib.sha256(raw).hexdigest()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise RuntimeBundleError("expected UTF-8 requirement lock") from exc
+        logical = text.replace("\r\n", "\n").replace("\\\n", " ")
+        found = False
+        for line in logical.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line in _LOCK_INDEXES:
+                continue
+            match = _LOCK_LINE.fullmatch(line)
+            if not match:
+                raise RuntimeBundleError("expected exact index packages and SHA-256 hashes in lock")
+            try:
+                req = Requirement(match[1])
+            except InvalidRequirement as exc:
+                raise RuntimeBundleError("invalid locked package or version") from exc
+            name = canonicalize_name(req.name)
+            version = next(iter(req.specifier)).version
+            if versions.setdefault(name, version) != version or any(
+                canonicalize_name(other.name) == name and not other.specifier.contains(version)
+                for other in constraints
+            ):
+                raise RuntimeBundleError(f"conflicting runtime requirements for {name}")
+            found = True
+        if not found:
+            raise RuntimeBundleError("empty runtime requirement lock")
+    return digests, versions
+
+
+def _constraints(versions: Mapping[str, str]) -> bytes:
+    """Constrain shared dependencies without turning optional lock packages into roots."""
+    return "".join(f"{name}=={version}\n" for name, version in sorted(versions.items())).encode()
+
+
 def prepare_wheelhouse(
     hub: Path,
     python: Path,
     destination: Path,
     requirement_locks: tuple[Path, ...] = (),
+    extra_requirements: tuple[str, ...] = (),
 ) -> dict:
     """Download project-declared wheels to local staging; never install on the host."""
     for path in (hub, python, destination, *requirement_locks):
@@ -73,13 +136,22 @@ def prepare_wheelhouse(
         raise RuntimeBundleError("wheelhouse destination is existing; use a new staging directory")
     project = tomllib.loads((hub / "pyproject.toml").read_text(encoding="utf-8"))
     requirements = [*project["build-system"]["requires"], "wheel", *project["project"].get("dependencies", [])]
+    requirements.extend(runtime_requirements(extra_requirements))
+    digests, versions = _check_release_locks(requirement_locks, requirements)
     destination.mkdir(parents=True, exist_ok=False)
-    _run([str(python), "-I", "-m", "pip", "--isolated", "download",
-          "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
-          "--dest", str(destination), *requirements], destination)
+    download = [str(python), "-I", "-m", "pip", "--isolated", "download",
+                "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
+                "--dest", str(destination), *requirements]
+    if versions:
+        with TemporaryDirectory(dir=destination) as tmp:
+            constraints = Path(tmp) / "constraints.txt"
+            constraints.write_bytes(_constraints(versions))
+            _run([*download, "--constraint", str(constraints)], destination)
+    else:
+        _run(download, destination)
     for lock in requirement_locks:
-        if not lock.is_file():
-            raise RuntimeBundleError(f"runtime requirement lock is missing: {lock}")
+        if _record(lock, lock.name)["sha256"] != digests[lock]:
+            raise RuntimeBundleError("runtime lock changed during preparation")
         _run([str(python), "-I", "-m", "pip", "--isolated", "download",
               "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
               "--require-hashes", "--dest", str(destination), "-r", str(lock)], destination)
@@ -110,13 +182,15 @@ def runtime_commands(
     requirement_files: list[str] | None = None,
 ) -> list[list[str]]:
     root = Path(runtime["destination"])
+    constraints = (["--constraint", str(root / "runtime-requirements" / "constraints.txt")]
+                   if requirement_files else [])
     if runtime.get("mode") == "system-source":
         launch = [runtime["python"], "-I", str(root / "run-workflow-hub.py")]
         commands = [
             [runtime["python"], "-I", "-m", "pip", "--isolated", "install",
              "--no-index", "--find-links", str(root / "wheelhouse"),
              "--ignore-installed", "--target", str(root / "packages"),
-             *(requirements or [])],
+             *constraints, *(requirements or [])],
         ]
         commands.extend(
             [runtime["python"], "-I", "-m", "pip", "--isolated", "install",
@@ -135,10 +209,12 @@ def runtime_commands(
     install = [*pip, "install", "--no-index", "--find-links", str(root / "wheelhouse")]
     commands = [
         [runtime["python"], "-I", "-m", "venv", "--copies", str(root / "venv")],
-        [*install, *build_requires, "wheel"],
-        [*install, "--no-build-isolation", str(root / "hub")],
+        [*install, *constraints, *build_requires, "wheel"],
+        [*install, *constraints, "--no-build-isolation", str(root / "hub")],
     ]
-    commands.extend([*install, "--require-hashes", "-r", item]
+    if runtime.get("requirements"):
+        commands.append([*install, *constraints, *runtime_requirements(runtime["requirements"])])
+    commands.extend([*install, "--force-reinstall", "--require-hashes", "-r", item]
                     for item in (requirement_files or []))
     commands.append([*pip, "check"])
     return commands
@@ -204,20 +280,24 @@ def plan_runtime(hub: Path, request: DeploymentRequest, snapshots: tuple[SkillSn
     if not wheel_files:
         raise RuntimeBundleError("prepare a wheelhouse for this Python/platform first")
     files.extend(_record(path, f"wheelhouse/{path.name}") for path in wheel_files)
+    project = tomllib.loads((hub / "pyproject.toml").read_text(encoding="utf-8"))
+    requirements = list(project["project"].get("dependencies", ()))
+    requirements.extend(runtime.get("requirements", ()))
+    locks = tuple(Path(item) for item in runtime.get("requirement_locks", ()))
+    digests, versions = _check_release_locks(locks, requirements)
+    if versions:
+        files.append(_generated_record("runtime-requirements/constraints.txt", _constraints(versions)))
     requirement_files: list[str] = []
-    for index, lock_value in enumerate(runtime.get("requirement_locks", ())):
-        lock = Path(str(lock_value))
-        _assert_no_reparse_ancestry(lock)
-        if not lock.is_file():
-            raise RuntimeBundleError(f"runtime requirement lock is missing: {lock}")
+    for index, lock in enumerate(locks):
         relative = f"runtime-requirements/{index:02d}-{lock.name}"
-        files.append(_record(lock, relative))
+        record = _record(lock, relative)
+        if record["sha256"] != digests[lock]:
+            raise RuntimeBundleError("runtime lock changed during preview")
+        files.append(record)
         requirement_files.append(str(destination / relative))
     if runtime["mode"] == "system-source":
         files.append(_generated_record("run-workflow-hub.py", launcher_bytes()))
         files.append(_generated_record("run-workflow-script.py", workflow_runner_bytes()))
-    project = tomllib.loads((hub / "pyproject.toml").read_text(encoding="utf-8"))
-    requirements = list(project["project"].get("dependencies", ()))
     result = {
         **dict(runtime), "python": str(interpreter), "executable_sha256": executable["sha256"],
         "files": sorted(files, key=lambda item: item["path"]),
@@ -233,6 +313,10 @@ def plan_runtime(hub: Path, request: DeploymentRequest, snapshots: tuple[SkillSn
             {**item, "args": list(item["args"])} for item in request.host_options.get("mcp_servers", ())
         ))),
     }
+    if versions:
+        result["locked_versions"] = versions
+    if runtime.get("requirements"):
+        result["requirements_selected"] = list(runtime["requirements"])
     result["sha256"] = canonical_sha256(result)
     return result
 
@@ -241,6 +325,7 @@ def _run(argv: list[str], cwd: Path) -> str:
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(("PYTHON", "PIP_", "UV_"))}
     env["PYTHONUTF8"] = "1"
+    env["PIP_CONFIG_FILE"] = os.devnull
     try:
         result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=300, check=False)
@@ -328,6 +413,38 @@ def verify_runtime(plan: Mapping, *, require_receipt: bool = True) -> dict:
         _run([python, "-I", "-m", "pip", "--isolated", "check"], root)
         _run([python, "-I", "-m", "agent_workflow_hub.cli", "--help"], root)
         _run([python, "-I", "-m", "agent_workflow_hub.cli", "validate", str(root / "hub")], root)
+    extras = runtime_requirements(plan.get("requirements_selected", ()))
+    locked = plan.get("locked_versions", {})
+    if extras or locked or plan.get("requirement_files"):
+        # A system site package cannot satisfy an explicitly selected release dependency.
+        probe = (
+            "import importlib.metadata as md, json, pathlib, sys\n"
+            "root = pathlib.Path(sys.argv[1]).resolve()\n"
+            "paths = [str(root)] if sys.argv[2] == 'system-source' else sys.path\n"
+            "print(json.dumps([(d.name, d.version) for d in md.distributions(path=paths) "
+            "if d.name and pathlib.Path(d.locate_file('')).resolve().is_relative_to(root)]))"
+        )
+        target = root / ("packages" if plan["mode"] == "system-source" else "venv")
+        distributions = json.loads(_run([python, "-I", "-c", probe, str(target), plan["mode"]], root))
+        versions = {}
+        for name, version in distributions:
+            if versions.setdefault(canonicalize_name(name), version) != version:
+                raise RuntimeBundleError(f"multiple release versions installed for {name}")
+        resolved = {}
+        for value in extras:
+            req = Requirement(value)
+            version = versions.get(canonicalize_name(req.name))
+            if not version or not req.specifier.contains(version):
+                raise RuntimeBundleError(f"release dependency missing or incompatible: {req.name}")
+            resolved[req.name] = version
+        for name, expected in locked.items():
+            version = versions.get(name)
+            if not version or not Requirement(f"{name}=={expected}").specifier.contains(version):
+                raise RuntimeBundleError(f"locked dependency missing or incompatible: {name}")
+            resolved[name] = version
+        if (extras or locked) and require_receipt and resolved != receipt.get("resolved_requirements"):
+            raise RuntimeBundleError("release dependency versions changed after deployment")
+        imported["resolved_requirements"] = resolved
     mcp = []
     for server in plan.get("mcp_servers", ()):
         # Probe only the Hub services relocated into this runtime, not arbitrary

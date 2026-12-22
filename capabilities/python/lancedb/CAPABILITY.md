@@ -2,22 +2,23 @@
 spec_version: "1.0"
 id: "python.lancedb"
 type: "python"
-locked_version: "0.37.1"
 version_requirement: ">=0.37.1"
 recommended_version: "0.37.1"
-official_source: "https://pypi.org/project/lancedb/0.37.1/"
+official_source: "https://pypi.org/project/lancedb/"
 official_docs: "https://docs.lancedb.com/"
 license: "Apache-2.0"
 last_verified: "2026-09-01"
 integrity:
-  method: "sha256"
-  value: "488eca15361dfc34439500c9e2607c4fb2b8bf190fa1003bd54b1d6eb40e0316"
-  locked_version: "0.37.1"
-  source: "https://files.pythonhosted.org/packages/42/55/65c69307373b7f05dea38465b7d3836c86390f0ebc79b5c56d2c0919f229/lancedb-0.37.1-cp310-abi3-win_amd64.whl"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "488eca15361dfc34439500c9e2607c4fb2b8bf190fa1003bd54b1d6eb40e0316"
+    locked_version: "0.37.1"
+    source: "https://files.pythonhosted.org/packages/42/55/65c69307373b7f05dea38465b7d3836c86390f0ebc79b5c56d2c0919f229/lancedb-0.37.1-cp310-abi3-win_amd64.whl"
 systems:
   os: {windows: "verified-wheel", macos: "documented", linux: "documented"}
   arch: {x64: "verified-wheel", arm64: "documented"}
-  runtimes: ["CPython 3.13 Windows x64 for agent-managed install", "Python >= 3.11 source compatibility"]
+  runtimes: ["CPython 3.13 Windows x64 for tested wheel", "Python >= 3.11 source compatibility"]
 hosts:
   codex: "unverified"
   openclaw: "unverified"
@@ -28,7 +29,7 @@ detect: {mode: "read-only", command: "python -c \"import lancedb; print(lancedb.
 permissions: ["read normalized knowledge", "write one agent-private LanceDB directory"]
 network: {required_for_install: true, required_for_core_use: false}
 data_access: ["configured local documents", "committed Git blobs", "user-confirmed experience", "agent-private index"]
-installation: {policy: "agent-managed", scope: "workspace-workflow", methods: ["existing", "uv"]}
+installation: {scope: "workspace-workflow", methods: ["existing", "uv"]}
 automation_status: "conditional"
 ---
 
@@ -40,11 +41,11 @@ automation_status: "conditional"
 
 ## 官方获取与文档
 
-Windows x64 自动准备只使用 frontmatter 锁定的 LanceDB 0.37.1 官方 CPython abi3 wheel，以及 `workflows/knowledge-support-agent/references/runtime-windows-py313.lock` 中完整的哈希依赖集。不得使用 latest、第三方镜像或源码分支替代。
+普通安装从官方 PyPI 解析最新稳定兼容版并核验对应制品。工作流附带的 Windows 哈希锁可用于复现已测试组合。
 
 ## 系统、架构、运行时和硬件支持
 
-已核对 CPython 3.13、Windows x64 官方 wheel。其他系统或架构只提供中文安装指导，并由用户环境自行验证；没有 LanceDB 时不得静默换成 SQLite 或内存数据库完成生产声明。
+已核对 CPython 3.13、Windows x64 官方 wheel。其他系统或架构按实际平台选包和验证；没有 LanceDB 时不得静默换成 SQLite 或内存数据库完成生产声明。
 
 ## 五种宿主兼容矩阵
 
@@ -56,7 +57,7 @@ Windows x64 自动准备只使用 frontmatter 锁定的 LanceDB 0.37.1 官方 CP
 
 ## 各系统安装
 
-安装前报告专用运行时绝对路径、锁定版本、哈希锁、PyPI 网络访问、预计写入和删除该专用运行时的回滚方式。得到普通环境准备确认后，在工作流私有虚拟环境中执行：
+先检测兼容环境。缺失时可自主创建工作流专用环境并通过 pip 或 uv 等准备 lancedb。下例仅用于复现已测试的哈希锁。
 
 ```powershell
 uv pip install --python <WORKFLOW_PYTHON> --require-hashes -r <HUB_ROOT>/workflows/knowledge-support-agent/references/runtime-windows-py313.lock
@@ -64,7 +65,7 @@ uv pip install --python <WORKFLOW_PYTHON> --require-hashes -r <HUB_ROOT>/workflo
 
 ## 调用示例和成功判据
 
-成功判据：版本为 0.37.1；在临时 Agent 目录创建 `knowledge` 和 `source_state` 表；写入合成数据后能够读回；随后只删除该临时目录。
+成功判据：版本满足兼容要求；在临时 Agent 目录创建 `knowledge` 和 `source_state` 表；写入合成数据后能够读回；随后只删除该临时目录。
 
 ## 权限、网络、数据和遥测
 

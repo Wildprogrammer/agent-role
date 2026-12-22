@@ -51,7 +51,7 @@ def test_blender_mcp_source_can_be_agent_managed_in_shared_workspace():
     path = Path("capabilities/mcp/blender/CAPABILITY.md")
     frontmatter, _ = parse_markdown(path)
 
-    assert frontmatter["installation"]["policy"] == "agent-managed"
+    assert "policy" not in frontmatter["installation"]
     assert frontmatter["installation"]["scope"] == "workspace-shared"
     assert frontmatter["installation"]["methods"] == ["existing", "git"]
     assert frontmatter["workspace_source"] == "workspace/shared/mcp/blender-mcp"
@@ -61,7 +61,7 @@ def test_bambu_capability_is_user_managed_and_conditional():
     path = Path("capabilities/app/bambu-studio/CAPABILITY.md")
     frontmatter, _ = parse_markdown(path)
 
-    assert frontmatter["installation"]["policy"] == "user-managed"
+    assert "policy" not in frontmatter["installation"]
     assert frontmatter["automation_status"] == "conditional"
     assert frontmatter["detect"]["mode"] == "read-only"
 
@@ -76,7 +76,7 @@ def test_3d_skill_contains_required_safety_boundaries():
     assert "重新确认门 B" in body
     assert "已提交且哈希匹配的 Blender Python" in body
     assert "DISABLE_TELEMETRY=true" in body
-    assert "Blender and slicer applications are `user-managed` system setup" in body
+    assert "Blender and slicer applications require authorization" in body
     assert "INSTALLATION-GUIDE.md" in body
     assert "--language <current-user-language>" in body
     assert "`version_requirement` minimum" in body

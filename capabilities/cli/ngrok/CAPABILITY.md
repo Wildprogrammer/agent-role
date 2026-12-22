@@ -2,18 +2,17 @@
 spec_version: "1.0"
 id: "cli.ngrok"
 type: "cli"
-locked_version: "3.39.9"
-version_requirement: ">=3.39.9"
-recommended_version: "3.39.9"
 official_source: "https://ngrok.com/download"
 official_docs: "https://ngrok.com/docs/agent/cli/"
 license: "Proprietary"
 last_verified: "2026-09-20"
 integrity:
-  method: "sha256"
-  value: "28317f39d20029119e11562673b134ada4ef6feb508b4a22453731751a675362"
-  locked_version: "3.39.9"
-  source: "local-installed-binary"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "28317f39d20029119e11562673b134ada4ef6feb508b4a22453731751a675362"
+    locked_version: "3.39.9"
+    source: "local-installed-binary"
 systems:
   os: {windows: "verified-local", macos: "documented", linux: "documented"}
   arch: {x86_64: "verified-local", arm64: "documented"}
@@ -34,8 +33,7 @@ network:
   required_for_core_use: true
 data_access: ["HTTP requests and responses crossing the explicitly approved tunnel", "ngrok account configuration managed outside the workflow"]
 installation:
-  policy: "user-managed"
-  scope: "system"
+  scope: "workspace-workflow"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
 ---
@@ -63,7 +61,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 均登记为 `unverified`�
 
 ## 各系统安装
 
-安装是 `user-managed`。工作流可提供官方安装指引，但不自动下载、安装、升级或执行 `ngrok config add-authtoken`。用户必须在工作流外自行完成账户登录和密钥配置，避免密钥经过对话或运行报告。
+缺失时可在工作区准备并验证官方 CLI。全局安装、升级已有共享环境和公开隧道须有对应授权。用户自行登录和配置密钥，不在对话或报告中记录密钥。
 
 ## 调用示例和成功判据
 

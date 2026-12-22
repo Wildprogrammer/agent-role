@@ -350,3 +350,142 @@ def test_service_prepares_runtime_before_host_apply_and_stops_on_failure(tmp_pat
         service.apply(hub, manifest_path, manifest.plan_sha256)
     assert events == ["prepare"]
     assert not (tmp_path / "host").exists()
+
+
+@pytest.mark.parametrize("mode", ["system-source", "isolated"])
+def test_selected_release_requirement_survives_download_and_offline_plan(tmp_path, monkeypatch, mode):
+    from agent_workflow_hub.specialized_agent_deployment import runtime_bundle as rb
+
+    hub, request = runtime_request(tmp_path, {
+        "mode": mode, "python": str(Path(sys._base_executable).resolve()),
+        "wheelhouse": str(tmp_path / "wheels"), "destination": str(tmp_path / "release"),
+        "requirements": ["lancedb>=0.37.1"],
+    })
+    commands = []
+    monkeypatch.setattr(rb, "_run", lambda args, _cwd: commands.append(args))
+    rb.prepare_wheelhouse(hub, Path(request.runtime["python"]), tmp_path / "new",
+                          extra_requirements=request.runtime["requirements"])
+    assert "lancedb>=0.37.1" in commands[0] and "--only-binary=:all:" in commands[0]
+    assert request.to_mapping()["runtime"]["requirements"] == ["lancedb>=0.37.1"]
+    plan = rb.plan_runtime(hub, request, snapshot_composition(hub, request))
+    installs = [c for c in plan["commands"] if "lancedb>=0.37.1" in c]
+    assert len(installs) == 1 and "--no-index" in installs[0]
+    assert plan["requirements_selected"] == ["lancedb>=0.37.1"]
+    assert "pypdf" not in plan["requirements"]
+    data = request.to_mapping()
+    data["runtime"]["requirements"] = ["lancedb>=0.38.0"]
+    changed = DeploymentRequest.from_mapping(data)
+    assert rb.plan_runtime(hub, changed, snapshot_composition(hub, changed))["sha256"] != plan["sha256"]
+
+
+@pytest.mark.parametrize("values", [
+    ["--index-url"], ["demo @ https://example.test/pkg.whl"], ["file:../private"],
+    ["demo; os_name == 'nt'"], ["demo-pkg", "demo_pkg"], ["../local.whl"], ["local.whl"],
+    ["demo\n--extra-index-url"], [None], "demo",
+    ["demo===https://example.invalid/pkg"], ["demo==="], ["demo===/tmp/local"],
+    ["file.tgz"], ["file.tar.bz2"],
+])
+def test_deployment_requirements_only_accept_plain_release_specs(values):
+    from agent_workflow_hub.specialized_agent_deployment.contracts import runtime_requirements
+    with pytest.raises(DeploymentContractError):
+        runtime_requirements(values)
+
+
+@pytest.mark.parametrize("line", [
+    "-r sub.txt", "--find-links .", "local.whl", "demo>=1", "--index-url https://example.test",
+    "demo @ https://example.test/demo.whl --hash=sha256:" + "1" * 64,
+    "mcp==0.1 --hash=sha256:" + "a" * 64,
+    "mcp==bogus --hash=sha256:" + "a" * 64,
+    "# unverified-runtime-lock",
+])
+def test_unsafe_or_conflicting_locks_rejected_before_download_and_preview(tmp_path, monkeypatch, line):
+    from agent_workflow_hub.specialized_agent_deployment import runtime_bundle as rb
+
+    lock = tmp_path / "input.lock"
+    lock.write_text(line, encoding="utf8")
+    hub, request = runtime_request(tmp_path, {
+        "mode": "system-source", "python": str(Path(sys._base_executable).resolve()),
+        "wheelhouse": str(tmp_path / "wheels"), "destination": str(tmp_path / "release"),
+        "requirement_locks": [str(lock)],
+    })
+    monkeypatch.setattr(rb, "_run", lambda *_: pytest.fail("unexpected download"))
+    with pytest.raises(rb.RuntimeBundleError):
+        rb.prepare_wheelhouse(hub, Path(request.runtime["python"]), tmp_path / "new", (lock,))
+    assert not (tmp_path / "new").exists()
+    with pytest.raises(rb.RuntimeBundleError):
+        rb.plan_runtime(hub, request, snapshot_composition(hub, request))
+
+
+def test_selected_release_checks_versions_in_deployed_packages(tmp_path, monkeypatch):
+    from agent_workflow_hub.specialized_agent_deployment import runtime_bundle as rb
+
+    probe = tmp_path / "hub/src/agent_workflow_hub/__init__.py"
+    dep = tmp_path / "packages/mcp/__init__.py"
+    plan = {"destination": str(tmp_path), "mode": "system-source", "python": sys.executable,
+            "files": [], "sha256": "a" * 64, "requirements_selected": ["demo>=1.0"],
+            "commands": [["pip", "install"], ["python", "--runtime-probe"]]}
+    (tmp_path / "runtime-ready.json").write_text(json.dumps(
+        {"sha256": plan["sha256"], "resolved_requirements": {"demo": "1.2"}}
+    ), encoding="utf8")
+    resolved = [["demo", "1.2"]]
+    def run(args, cwd):
+        if "--runtime-probe" in args:
+            return json.dumps({"package": str(probe), "dependency": str(dep)})
+        return json.dumps(resolved)
+    monkeypatch.setattr(rb, "_run", run)
+    assert rb.verify_runtime(plan)["resolved_requirements"] == {"demo": "1.2"}
+    for values in ([], [["demo", "0.9"]], [["demo", "1.3"]], [["Demo", "1.1"], ["demo", "1.2"]]):
+        resolved[:] = values
+        with pytest.raises(rb.RuntimeBundleError):
+            rb.verify_runtime(plan)
+
+@pytest.mark.parametrize("mode", ["isolated", "system-source"])
+def test_lock_constrains_download_and_install_without_relaxing_hashes(tmp_path, monkeypatch, mode):
+    from agent_workflow_hub.specialized_agent_deployment import runtime_bundle as rb
+
+    lock = tmp_path / "selected.lock"
+    lock.write_text("mcp==1.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf8")
+    hub, request = runtime_request(tmp_path, {
+        "mode": mode, "python": str(Path(sys._base_executable).resolve()),
+        "wheelhouse": str(tmp_path / "wheels"), "destination": str(tmp_path / "release"),
+        "requirement_locks": [str(lock)],
+    })
+    downloads = []
+    def record(args, _cwd):
+        downloads.append(args)
+        if "--constraint" in args:
+            assert Path(args[args.index("--constraint") + 1]).read_bytes() == b"mcp==1.1\n"
+
+    monkeypatch.setattr(rb, "_run", record)
+    rb.prepare_wheelhouse(hub, Path(request.runtime["python"]), tmp_path / "new", (lock,))
+    assert "--constraint" in downloads[0] and "--require-hashes" in downloads[1]
+    plan = rb.plan_runtime(hub, request, snapshot_composition(hub, request))
+    assert plan["locked_versions"] == {"mcp": "1.1"}
+    constraints = next(f for f in plan["files"] if f["path"] == "runtime-requirements/constraints.txt")
+    assert constraints["generated"] == "mcp==1.1\n"
+    installs = [cmd for cmd in plan["commands"] if "install" in cmd]
+    assert all("--constraint" in cmd for cmd in installs[:-1])
+    assert "--require-hashes" in installs[-1] and "-r" in installs[-1]
+
+
+def test_locked_package_is_checked_even_without_extra_requirements(tmp_path, monkeypatch):
+    from agent_workflow_hub.specialized_agent_deployment import runtime_bundle as rb
+
+    plan = {"destination": str(tmp_path), "mode": "system-source", "python": sys.executable,
+            "files": [], "locked_versions": {"some-package": "1.2"},
+            "commands": [["pip", "install"], ["python", "--runtime-probe"]]}
+    resolved = [["some_package", "1.2"]]
+
+    def run(args, cwd):
+        if "--runtime-probe" in args:
+            return json.dumps({"package": str(cwd / "hub/src/agent_workflow_hub/__init__.py"),
+                               "dependency": str(cwd / "packages/mcp/__init__.py")})
+        return json.dumps(resolved)
+
+    monkeypatch.setattr(rb, "_run", run)
+    result = rb.verify_runtime(plan, require_receipt=False)
+    assert result["resolved_requirements"] == {"some-package": "1.2"}
+    for values in ([], [["some-package", "1.3"]]):
+        resolved[:] = values
+        with pytest.raises(rb.RuntimeBundleError, match="locked dependency"):
+            rb.verify_runtime(plan, require_receipt=False)

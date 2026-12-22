@@ -48,7 +48,7 @@ CLI 每次只在 stdout 输出一个 UTF-8 JSON 对象。构建和刷新返回�
 
 ### 运行入口与部署验证
 
-`scripts/knowledge_support_agent.py` 是 Hub 包 `agent_workflow_hub.knowledge_support_agent` 的命令入口，不是独立 RAG 服务或 MCP 服务。需要项目支持的 Python、可导入的 Hub 包及 `python.lancedb` 声明的私有运行时；包依赖以所部署版本的 `pyproject.toml`、能力契约及其锁文件为准。完整 Hub 中脚本会定位 `src`，只迁移 Skill 目录不包含该实现。
+`scripts/knowledge_support_agent.py` 是 Hub 包 `agent_workflow_hub.knowledge_support_agent` 的命令入口，不是独立 RAG 服务或 MCP 服务。需要项目支持的 Python、可导入的 Hub 包及 `python.lancedb` 声明的私有运行时；包依赖以所部署版本的 `pyproject.toml`、能力的兼容要求为准。可自主准备专用 Python 包，哈希锁用于复现已验证的组合。完整 Hub 中脚本会定位 `src`，只迁移 Skill 目录不包含该实现。
 
 按输入选择依赖：Git 来源还需 `git-operations` 的运行条件；DOCX 用 `python-docx`、PDF 用 `pypdf`，纯文本不要求这两项；向量增强需要本地 Ollama 服务和已准备的指定模型，不是全文检索的前置条件。数据库目录还需目标 Agent 可访问的本地存储权限，文件存在不等于已完成索引。`karpathy-llm-wiki` 和 `CodeGraphContext` 都由宿主管理安装与调用，不进入本工作流默认锁文件；未配置时不得探测或安装。
 
@@ -73,7 +73,7 @@ CLI 每次只在 stdout 输出一个 UTF-8 JSON 对象。构建和刷新返回�
 ## 执行步骤
 
 1. 首次初始化、环境变化或知识边界变化时读取完整配置并运行 `health`；普通查询已有可信绝对配置路径时只运行 `health`，不展开全部来源清单。配置歧义会改变知识边界时，简述询问原因后再向用户澄清。
-2. 用户要求收录、整理或维护 Wiki 且配置了 `wiki` 时，宿主直接调用外部 `karpathy-llm-wiki` 的 Ingest/Lint；完成后再运行 `refresh`。若未安装，只报告外部 Skill 不可用，原始 RAG 仍可工作。
+2. 用户要求收录、整理或维护 Wiki 且配置了 `wiki` 时，宿主直接调用外部 `karpathy-llm-wiki` 的 Ingest/Lint；完成后再运行 `refresh`。若未安装，按实际需要检查外部 Skill 来源，涉及宿主注册先核对授权，原始 RAG 仍可工作。
 3. 创建新知识库、用户明确要求预构建/刷新或部署前准备索引时运行 `build`。Git 只索引精确 HEAD 的允许文档与代码事实；Wiki 页面标记 `knowledge_kind=wiki`、`generated_by`、页面 `revision` 和可解析的 `source_refs`。收集网页缺本地材料时交回 `information-collection`，不在本工作流自行抓取。
 4. 收到普通问题后按“查询就绪快速路径”运行一次 `query`，不预先显式 `build`。来源变化时 `query` 自动增量刷新；刷新失败继续查询上一次有效索引并标记 `stale=true`。Wiki 只用于导航、归纳和互链，承载结论的事实应回到 `source_refs` 或其他原始证据核实。
 5. `code_graph.mode=auto` 时，只有调用链、继承、依赖、引用或影响范围等结构问题才返回候选 `code_graph_request`；宿主先检查现有 RAG 证据，不能建立所需关系时才调用 CodeGraphContext。`off` 不调用，`on` 由配置强制请求。CLI/MCP 不可用或失败时回退现有 RAG，不改用 Graphify 或另一套图工具。
@@ -84,7 +84,7 @@ CLI 每次只在 stdout 输出一个 UTF-8 JSON 对象。构建和刷新返回�
 
 ## 人工确认门
 
-普通只读查询、来源检查、增量刷新、全文降级和已确认经验写入不增加确认门。反馈只保留“复述用户答案并确认正确”这一业务确认，不再追加写入 token。普通 Python 依赖准备遵循能力契约；外部 Skill/CLI 安装、约 639 MB 模型下载、批量删除或宿主部署分别由其所有者在实际发生前确认。
+普通只读查询、来源检查、增量刷新、全文降级和已确认经验写入不增加确认门。反馈只保留“复述用户答案并确认正确”这一业务确认，不再追加写入 token。普通 Python 依赖、必要官方仓库和普通 CLI 可在工作区按需准备。约 639 MB 模型下载、批量删除、全局安装或宿主部署需对应明确授权。
 
 ## 失败恢复
 

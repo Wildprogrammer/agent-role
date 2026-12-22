@@ -28,7 +28,7 @@
    approval naming the provider and destination.
 10. Run the fake-dependency VoxCPM worker and failure-cleanup tests (`pytest workflows/meeting-notes/tests/test_voice.py workflows/meeting-notes/tests/test_cli.py -q`), and confirm the worker writes only the requested WAV, no service code is present, and a worker failure removes the new output directory.
     Also confirm long text is chunked losslessly at punctuation with a single model load, and that a worker timeout returns `processing-failed` and removes the new output directory.
-11. If a user-managed VoxCPM environment is available, use only disposable direct text and a synthetic/local test model to run one local TTS smoke. Confirm the output remains under `outputs/<run-id>/`, no listener is started, and no Obsidian mutation occurs.
+11. If a compatible VoxCPM environment is available, use only disposable direct text and a synthetic/local test model to run one local TTS smoke. Confirm the output remains under `outputs/<run-id>/`, no listener is started, and no Obsidian mutation occurs.
 12. Save sanitized evidence without credentials, private transcript content, or
     user-specific absolute paths.
 

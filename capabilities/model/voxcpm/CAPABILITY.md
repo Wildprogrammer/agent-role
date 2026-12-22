@@ -34,8 +34,7 @@ network:
   required_for_core_use: false
 data_access: ["local text", "selected local Vault note", "local reference audio", "local model cache", "workflow output audio"]
 installation:
-  policy: "agent-managed"
-  scope: "global-runtime"
+  scope: "workspace-shared"
   methods: ["existing", "pip", "uv"]
 automation_status: "conditional"
 data_policy: "local-only"
@@ -67,7 +66,9 @@ Doctor 只运行 `<VOXCPM_PYTHON> -c "from importlib.metadata import version; im
 
 ## 各系统安装
 
-The Python runtime is `agent-managed` for Windows x64 with CPython 3.12 and
+以下锁仅约束已验证的 PyTorch 与平台二进制组合。优先复用通过功能验证的运行时，缺失时可在工作区新建专用环境。模型权重下载和共享环境改动需单独授权。
+
+The tested private runtime profile is for Windows x64 with CPython 3.12 and
 CUDA 12.1 wheels only. Use the fully hashed lock
 `workflows/meeting-notes/references/voxcpm-windows-py312.lock`; it pins
 `voxcpm==2.0.3`, `torch==2.5.1+cu121`, `torchaudio==2.5.1+cu121`, `torchcodec==0.15.0`,
@@ -99,7 +100,7 @@ The legacy location `%LOCALAPPDATA%\agent-workflow-hub\runtimes\voxcpm-py312`
 may be detected read-only and used after the same version and integrity
 checks. The Agent never moves or deletes a legacy runtime automatically.
 
-Model weights remain `user-managed`: do not download the model, resolve a
+Model downloads require explicit authorization. do not download the model, resolve a
 floating revision, or change the model hash manifest. Do not start `app.py`,
 Gradio, FastAPI, or a LAN service（不得启动局域网服务）。
 

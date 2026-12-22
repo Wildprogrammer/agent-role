@@ -2,18 +2,19 @@
 spec_version: "1.0"
 id: "app.prusaslicer"
 type: "app"
-locked_version: "version_2.9.6"
 version_requirement: ">=2.9.6"
 recommended_version: "2.9.6"
-official_source: "https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.9.6"
+official_source: "https://github.com/prusa3d/PrusaSlicer/releases"
 official_docs: "https://help.prusa3d.com/article/install-prusaslicer_1903"
 license: "AGPL-3.0"
 last_verified: "2026-07-10"
 integrity:
-  method: "sha256"
-  value: "5aaf22e42f95accecfa122d23a835911f289ecc2ff606db3e83d637ddcc0a209"
-  locked_version: "version_2.9.6"
-  source: "https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.9.6/PrusaSlicer-2.9.6.zip"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "5aaf22e42f95accecfa122d23a835911f289ecc2ff606db3e83d637ddcc0a209"
+    locked_version: "version_2.9.6"
+    source: "https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.9.6/PrusaSlicer-2.9.6.zip"
 systems:
   os: {windows: "verified-artifact", macos: "documented", linux: "documented"}
   arch: {x64: "verified-artifact"}
@@ -31,7 +32,6 @@ network:
   required_for_core_use: false
 data_access: ["local model", "local printer/material profile", "local G-code"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
@@ -45,9 +45,7 @@ material profile.
 
 ## Install
 
-This is a `user-managed` system capability. The Agent performs read-only
-detection and provides guidance in the active user's language; the user chooses
-and performs any download, installer, or package-manager setup.
+Detect and smoke-test existing software first. Desktop installation and system changes require explicit authorization. Verify the chosen official release before use.
 
 Use the official PrusaSlicer GitHub release or Prusa download guidance. Verify
 the selected release asset SHA-256 before use.

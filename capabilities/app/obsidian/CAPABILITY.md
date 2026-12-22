@@ -2,18 +2,17 @@
 spec_version: "1.0"
 id: "app.obsidian"
 type: "app"
-locked_version: "v1.12.7"
-version_requirement: ">=1.12.7"
-recommended_version: "1.12.7"
 official_source: "https://obsidian.md/download"
 official_docs: "https://help.obsidian.md/"
 license: "Proprietary"
 last_verified: "2026-07-10"
 integrity:
-  method: "sha256"
-  value: "f35d2a35061098400a3fafc1bfd38d8bd33f1ad76df8b78b62ccdf20b0a30d26"
-  locked_version: "v1.12.7"
-  source: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.12.7/Obsidian-1.12.7.exe"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "f35d2a35061098400a3fafc1bfd38d8bd33f1ad76df8b78b62ccdf20b0a30d26"
+    locked_version: "v1.12.7"
+    source: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.12.7/Obsidian-1.12.7.exe"
 systems:
   os: {windows: "verified-artifact", macos: "documented", linux: "documented"}
   arch: {x64: "verified-artifact", arm64: "documented"}
@@ -31,7 +30,6 @@ network:
   required_for_core_use: false
 data_access: ["local Markdown note", "resolved Vault root"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"

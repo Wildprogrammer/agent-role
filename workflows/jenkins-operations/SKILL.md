@@ -1,7 +1,7 @@
 ---
 name: jenkins-operations
 description: Use when an agent must inspect, create, or update explicitly scoped Jenkins folders, views, jobs, and runs through a policy-controlled typed MCP without installing Jenkins or bypassing Jenkins RBAC.
-compatibility: Agent Workflow Hub spec 1.0; requires a user-managed Jenkins Controller and an optional locally configured Jenkins MCP policy.
+compatibility: Agent Workflow Hub spec 1.0; requires a configured Jenkins Controller and an optional locally configured Jenkins MCP policy.
 metadata:
   spec-version: "1.0"
   workflow-version: "0.3.0"

@@ -2,18 +2,19 @@
 spec_version: "1.0"
 id: "app.bambu-studio"
 type: "app"
-locked_version: "Bambu_Studio_win-v02.07.01.62-20260616174358.zip"
 version_requirement: ">=2.7.1"
 recommended_version: "2.7.1"
-official_source: "https://github.com/bambulab/BambuStudio/releases/download/v02.07.01.62/Bambu_Studio_win-v02.07.01.62-20260616174358.zip"
+official_source: "https://github.com/bambulab/BambuStudio/releases"
 official_docs: "https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage"
 license: "AGPL-3.0"
 last_verified: "2026-07-12"
 integrity:
-  method: "sha256"
-  value: "790a6811ac480fa9cc6612ade6b9f74e3beec43a01be9340fbb6a04087226fdb"
-  locked_version: "Bambu_Studio_win-v02.07.01.62-20260616174358.zip"
-  source: "https://github.com/bambulab/BambuStudio/releases/tag/v02.07.01.62"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "790a6811ac480fa9cc6612ade6b9f74e3beec43a01be9340fbb6a04087226fdb"
+    locked_version: "Bambu_Studio_win-v02.07.01.62-20260616174358.zip"
+    source: "https://github.com/bambulab/BambuStudio/releases/tag/v02.07.01.62"
 systems:
   os: {windows: "verified-artifact", macos: "documented", linux: "documented"}
   arch: {x64: "verified-artifact"}
@@ -31,7 +32,6 @@ network:
   required_for_core_use: false
 data_access: ["local model", "local printer/material profile", "local G-code 3MF"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
@@ -46,12 +46,7 @@ produce a Bambu G-code 3MF delivery.
 
 ## Install
 
-This is a user-managed desktop capability. The Agent performs read-only
-detection and provides guidance in the active user's language; the user
-chooses and performs installation or package-manager setup.
-
-Use the locked official release and verify its SHA-256 before use. A local
-installation may be reused when its detected version satisfies the minimum.
+Detect and smoke-test existing software first. Desktop installation and system changes require explicit authorization. Verify the chosen official release before use.
 
 ## Security
 
@@ -88,11 +83,11 @@ verification evidence unless the user separately selects an exact path.
 
 ## 官方获取与文档
 
-只使用 frontmatter 中锁定的官方 release、SHA-256 和命令行文档。
+使用官方 release、对应版本的 SHA-256 和命令行文档。
 
 ## 系统、架构、运行时和硬件支持
 
-当前锁定 Windows x64；运行时版本为 Bambu Studio 2.7.1.62；目标验证机型
+已验证 Windows x64；运行时版本为 Bambu Studio 2.7.1.62；目标验证机型
 由每次 Gate B 的 profile 明确记录。
 
 ## 五种宿主兼容矩阵
@@ -107,8 +102,7 @@ Codex、OpenClaw、Claude Code、Hermes、OpenCode 均为 unverified，必须在
 
 ## 各系统安装
 
-安装由用户完成。Agent 只提供当前用户语言的安装指导，不运行安装器、包管理器
-或下载命令。
+桌面安装需明确授权，已有兼容版本完成对应 profile 的 smoke 后可复用。
 
 ## 调用示例和成功判据
 

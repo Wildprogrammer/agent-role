@@ -2,22 +2,23 @@
 spec_version: "1.0"
 id: "python.pillow"
 type: "python"
-locked_version: "12.3.0"
 version_requirement: ">=12.3.0"
 recommended_version: "12.3.0"
-official_source: "https://pypi.org/project/pillow/12.3.0/"
+official_source: "https://pypi.org/project/pillow/"
 official_docs: "https://pillow.readthedocs.io/en/stable/"
 license: "HPND"
 last_verified: "2026-07-14"
 integrity:
-  method: "sha256"
-  value: "1cca606cd25738df4ed873d5ad46bbdb3d83b5cbca291f6b4ff13a4df6b0bbe8"
-  locked_version: "12.3.0"
-  source: "https://files.pythonhosted.org/packages/a6/9b/7a58e61d62be561da3a356fe2384d4059a6345fc130e23ef1c36a5b81d24/pillow-12.3.0-cp313-cp313-win_amd64.whl"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "1cca606cd25738df4ed873d5ad46bbdb3d83b5cbca291f6b4ff13a4df6b0bbe8"
+    locked_version: "12.3.0"
+    source: "https://files.pythonhosted.org/packages/a6/9b/7a58e61d62be561da3a356fe2384d4059a6345fc130e23ef1c36a5b81d24/pillow-12.3.0-cp313-cp313-win_amd64.whl"
 systems:
   os: {windows: "verified-wheel", macos: "documented", linux: "documented"}
   arch: {x64: "verified-wheel", arm64: "documented"}
-  runtimes: ["CPython 3.13 Windows x64 for agent-managed install", "Python >= 3.11 source compatibility"]
+  runtimes: ["CPython 3.13 Windows x64 for tested wheel", "Python >= 3.11 source compatibility"]
 hosts:
   codex: "unverified"
   openclaw: "unverified"
@@ -28,7 +29,7 @@ detect: {mode: "read-only", command: "python -c \"import PIL; print(PIL.__versio
 permissions: ["read user-selected images", "write approved workflow run directories"]
 network: {required_for_install: true, required_for_core_use: false}
 data_access: ["local user-selected images", "workflow-private candidate data", "approved PNG outputs"]
-installation: {policy: "agent-managed", scope: "global-runtime", methods: ["existing", "pip", "uv"]}
+installation: {scope: "workspace-workflow", methods: ["existing", "pip", "uv"]}
 automation_status: "conditional"
 ---
 
@@ -40,11 +41,11 @@ automation_status: "conditional"
 
 ## 官方获取与文档
 
-只使用 frontmatter 中锁定的 Pillow 12.3.0 Windows x64 wheel 和官方文档。不得以 `latest`、未锁定的镜像或源码分支替代。
+从官方 PyPI 选择兼容 wheel，并校验实际版本及其平台对应的摘要。
 
 ## 系统、架构、运行时和硬件支持
 
-自动安装仅验证 CPython 3.13、Windows x64。其他系统或运行时只提供中文安装指导，并在实际使用前执行只读版本检查。
+已验证 CPython 3.13 Windows x64，其他系统需要实际导入及图片读写验证。
 
 ## 五种宿主兼容矩阵
 
@@ -56,7 +57,7 @@ automation_status: "conditional"
 
 ## 各系统安装
 
-先报告锁定版本、SHA-256、目标 Python 运行时、网络使用和预期写入位置。仅当 Windows x64 的 CPython 3.13 缺少或低于 12.3.0 时，Agent 可在全局 Python 运行时执行：
+优先复用兼容包。缺失时在专用环境准备最新稳定兼容版。全局变更需要明确授权。下例仅用于在专用环境复现已有测试组合。
 
 ```powershell
 python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r <HUB_ROOT>/requirements/pillow-12.3.0.txt
@@ -64,7 +65,7 @@ python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --
 
 ## 调用示例和成功判据
 
-成功判据是只读版本检查返回 `12.3.0`，并能在临时目录读取一个合成 PNG 后关闭文件句柄；不得把原图写回覆盖。
+成功判据是只读版本检查满足最低兼容版本，并能在临时目录读取一个合成 PNG 后关闭文件句柄；不得把原图写回覆盖。
 
 ## 权限、网络、数据和遥测
 
@@ -80,4 +81,4 @@ python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --
 
 ## 替代能力
 
-若无法满足锁定版本或平台条件，停止为 `needs-dependency` 并生成中文指导；不得改用在线图片服务。
+若无法满足兼容版本或平台条件，停止为 `needs-dependency` 并生成中文指导；不得改用在线图片服务。

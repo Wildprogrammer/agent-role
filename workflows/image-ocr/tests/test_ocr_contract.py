@@ -24,7 +24,7 @@ def test_image_ocr_contracts_are_local_only_and_user_managed():
         "不操作 GUI",
         "云端 OCR",
         "无法可靠识别",
-        "不自动下载模型",
+        "语言模型和桌面安装需要明确授权",
         "仅当用户明确要求时写入 `.txt` 或 `.md`",
         "系统修改与权限影响",
         "渐进式只读发现",
@@ -42,5 +42,5 @@ def test_image_ocr_contracts_are_local_only_and_user_managed():
         contract = validate_capability(path, capability_frontmatter, capability_body)
 
         assert contract.id == identifier
-        assert capability_frontmatter["installation"]["policy"] == "user-managed"
+        assert "policy" not in capability_frontmatter["installation"]
         assert capability_frontmatter["network"]["required_for_core_use"] is False

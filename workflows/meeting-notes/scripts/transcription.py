@@ -110,7 +110,7 @@ def transcribe_local(
     *,
     run: Callable[..., Any] = subprocess.run,
 ) -> list[dict[str, object]]:
-    """Invoke only the explicit user-managed FunASR environment and worker."""
+    """Invoke only the explicit configured FunASR environment and worker."""
 
     for label, path in (
         ("FunASR Python", funasr_python),

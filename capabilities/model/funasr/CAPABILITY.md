@@ -31,8 +31,7 @@ network:
   required_for_core_use: false
 data_access: ["local audio", "local transcript", "local model cache"]
 installation:
-  policy: "agent-managed"
-  scope: "global-runtime"
+  scope: "workspace-shared"
   methods: ["existing", "pip", "uv"]
 automation_status: "conditional"
 data_policy: "local-default"
@@ -51,7 +50,7 @@ and no speaker diarization in v1.
 
 ## Install
 
-The Python runtime is `agent-managed` for Windows x64 with CPython 3.12 only.
+The tested private runtime profile is for Windows x64 with CPython 3.12 only.
 Use the checked-in, fully hashed lock
 `workflows/meeting-notes/references/funasr-windows-py312.lock`; it pins
 `funasr==1.3.14`, `torch==2.5.1`, `torchaudio==2.5.1`, and every resolved
@@ -76,7 +75,7 @@ The legacy location `%LOCALAPPDATA%\agent-workflow-hub\runtimes\funasr-py312`
 may be detected read-only and used after the same version and integrity
 checks. The Agent never moves or deletes a legacy runtime automatically.
 
-Model weights remain `user-managed`: the Agent does not automatically download
+Model downloads require explicit authorization. the Agent does not automatically download
 models. Separately resolve each model ID, immutable model revision, model-card
 license, and cached-file hash manifest before use. 模型权重仍不自动下载。
 
@@ -87,7 +86,7 @@ separate approval naming provider, destination, and data scope.
 
 ## Success
 
-The locked package imports, the selected model revision is cached with matching
+The selected package imports, the selected model revision is cached with matching
 hashes, and a synthetic audio smoke test transcribes locally with diarization
 disabled.
 
@@ -128,7 +127,9 @@ Python/PyTorch/torchaudio、CPU/CUDA 和模型硬件组合必须本地 smoke 后
 
 ## 各系统安装
 
-安装 wheel 后按 `model-selection.md` 下载模型，并保存 hash manifest。
+以下锁仅约束已验证的 PyTorch 与平台二进制组合。优先复用通过功能验证的运行时，缺失时可在工作区新建专用环境。模型权重下载和共享环境改动需单独授权。
+
+模型下载另需授权。安装 wheel 后按 `model-selection.md` 下载模型，并保存 hash manifest。
 
 ## 调用示例和成功判据
 

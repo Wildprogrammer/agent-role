@@ -59,16 +59,15 @@ def test_jenkins_operations_declares_user_managed_cru_contract() -> None:
     )
 
     assert capability.id == "app.jenkins"
-    assert capability.frontmatter["installation"]["policy"] == "user-managed"
+    assert "policy" not in capability.frontmatter["installation"]
     assert capability.frontmatter["installation"]["scope"] == "system"
     assert "pip" not in capability.frontmatter["installation"]["methods"]
     assert ".exe" not in capability.frontmatter["detect"]["command"]
     capability_normalized = " ".join(capability_body.split())
     for required_text in (
-        "current user language",
-        "never downloads, installs, upgrades, starts, stops, reconfigures",
-        "registers Jenkins",
-        "Agent only provides guidance",
+        "Detect the configured service first",
+        "service management and host registration require separate, explicit authorization",
+        "A Jenkins API task alone only allows connection",
         "must not remove MCP host mappings or external policy files",
     ):
         assert required_text in capability_normalized

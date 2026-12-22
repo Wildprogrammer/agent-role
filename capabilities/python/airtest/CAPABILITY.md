@@ -28,7 +28,7 @@ detect: {mode: "read-only", command: "python -c \"import importlib.metadata as m
 permissions: ["capture configured Windows application windows or the explicit primary desktop", "send mouse and keyboard input to configured Windows application windows or the explicit primary desktop", "start and stop exact configured application processes", "write workflow-private traces and generated Airtest bundles"]
 network: {required_for_install: true, required_for_core_use: false}
 data_access: ["configured Windows application screens and explicit primary-desktop screenshots", "user-approved text input and clipboard text", "workflow-private screenshots, traces, logs, and generated scripts"]
-installation: {policy: "agent-managed", scope: "workspace-workflow", methods: ["existing", "uv"]}
+installation: {scope: "workspace-workflow", methods: ["existing", "uv"]}
 automation_status: "conditional"
 ---
 
@@ -56,7 +56,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 都可以在 Windows 上通
 
 ## 各系统安装
 
-安装前报告私有运行时绝对路径、CPython 3.11、锁定版本、哈希锁、PyPI 网络访问、预计写入和删除该运行时的回滚方式，经一次普通依赖准备确认后执行：
+安装前报告私有运行时绝对路径、CPython 3.11、锁定版本、哈希锁、PyPI 网络访问、预计写入和删除该运行时的回滚方式，可在新建的专用环境执行：
 
 ```powershell
 uv venv <HUB_ROOT>/workspace/workflows/desktop-client-automation/runtime --python 3.11

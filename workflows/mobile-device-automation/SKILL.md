@@ -66,11 +66,11 @@ metadata:
 
 完整阅读 `capabilities/cli/agent-device/CAPABILITY.md` 和选用图片能力时的 `capabilities/python/airtest/CAPABILITY.md`。先执行 `doctor --mode explore|image|full`，再执行 `devices`；doctor 是只读检查，不自动安装或连接未授权设备。
 
-`cli.agent-device` 是必需能力，要求 Node.js `>=22.12`。`doctor`、设备枚举和回放共用运行时选择，优先复用 PATH 中通过 CLI 探测的 0.21.19 或更新稳定版本，Hub 安装固定使用 `agent-device@0.21.19`。本地存在 CLI 不等于宿主已经连接 agent-device MCP；动态 MCP 路径必须由当前宿主实际工具清单证明。安装只按能力契约允许的固定版本、来源、完整性和目标执行。
+`cli.agent-device` 是必需能力，要求 Node.js `>=22.12`。`doctor`、设备枚举和回放共用运行时选择，优先复用 PATH 中通过 CLI 探测的 0.21.19 或更新稳定版本，Hub 安装固定使用 `agent-device@0.21.19`。本地存在 CLI 不等于宿主已经连接 agent-device MCP；动态 MCP 路径必须由当前宿主实际工具清单证明。在专用目录新装时按协议兼容性锁定官方制品并核验完整性，可自主准备。此操作不授权修改设备或共享环境。
 
 `python.airtest` 只在 `image-replay` 槽位被选择时需要，锁定 Airtest 1.4.3 并使用工作流私有 Python 3.11 runtime。Windows x64 移动 profile 具有 hash lock；macOS arm64 和 Linux x64 当前因上游 `pywin32` 依赖无法生成可安装 lock，doctor 必须报告 `unverified-runtime-lock`，不得声称图片路径 ready，也不得伪造哈希或放宽 `--require-hashes`。
 
-ADB、Android SDK、驱动、设备开发者模式、USB 调试和无线调试属于用户/系统环境。缺失时报告准确缺口和官方修复指引；不得擅自提升权限或换用未声明安装器。安全截图页、厂商禁用 ADB 输入或设备离线时如实返回失败。
+ADB、Android SDK、驱动、设备开发者模式、USB 调试和无线调试属于用户/系统环境。缺失时报告准确缺口和官方修复指引；不得擅自提升权限或更改设备授权。安全截图页、厂商禁用 ADB 输入或设备离线时如实返回失败。
 
 Android 真机输入非 ASCII 文本时，优先使用与锁定版 agent-device 配套的官方 IME Helper，并在建立会话的 `open` 命令中显式加入 `--test-ime`。doctor 的 `ime_helper` 字段报告 `installed`、`missing`、`wrong-version`、`unverified` 或 `not-checked`；`text_input_mode` 报告 `direct-ime`、`pinyin-fallback` 或 `not-checked`。厂商系统可能在 ADB 安装时返回 `INSTALL_FAILED_USER_RESTRICTED` 并要求用户在设备上确认“通过 USB 安装”或“危险应用”；不得循环安装、绕过安全设置或改用未声明 APK。
 

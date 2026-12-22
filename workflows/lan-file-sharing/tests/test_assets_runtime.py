@@ -180,7 +180,6 @@ def test_dufs_capability_is_fixed_and_workspace_shared() -> None:
     assert capability.recommended_version == "0.46.0"
     assert capability.frontmatter["license"] == "MIT OR Apache-2.0"
     assert capability.installation == {
-        "policy": "agent-managed",
         "scope": "workspace-shared",
         "methods": ("existing", "official-artifact"),
     }

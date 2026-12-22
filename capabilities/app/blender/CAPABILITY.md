@@ -2,18 +2,19 @@
 spec_version: "1.0"
 id: "app.blender"
 type: "app"
-locked_version: "blender-5.1.2-windows-x64.zip"
 version_requirement: ">=4.4.0"
 recommended_version: "5.1.2"
-official_source: "https://download.blender.org/release/Blender5.1/blender-5.1.2-windows-x64.zip"
+official_source: "https://download.blender.org/release/"
 official_docs: "https://docs.blender.org/manual/en/latest/addons/mesh/3d_print_toolbox.html"
 license: "GPL-3.0-or-later"
 last_verified: "2026-07-10"
 integrity:
-  method: "sha256"
-  value: "345bedea7b0acf7cc9666423d8553f9129622aea34ded65c23e8cb70f83f14ff"
-  locked_version: "blender-5.1.2-windows-x64.zip"
-  source: "https://download.blender.org/release/Blender5.1/blender-5.1.2.sha256"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "345bedea7b0acf7cc9666423d8553f9129622aea34ded65c23e8cb70f83f14ff"
+    locked_version: "blender-5.1.2-windows-x64.zip"
+    source: "https://download.blender.org/release/Blender5.1/blender-5.1.2.sha256"
 systems:
   os: {windows: "verified-artifact", macos: "documented", linux: "documented"}
   arch: {x64: "verified-artifact", arm64: "documented"}
@@ -31,7 +32,6 @@ network:
   required_for_core_use: false
 data_access: ["local Blender scene", "user-selected model exports"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
@@ -45,11 +45,8 @@ mesh artifacts for validation and slicing.
 
 ## Install
 
-This is a `user-managed` system capability. The Agent performs read-only
-detection and provides guidance in the active user's language; the user chooses
-and performs any download, installer, package-manager, or portable setup.
-
-Use the official Blender download archive locked in frontmatter. Verify the
+Detect and smoke-test existing software first. Desktop installation and system changes require explicit authorization. Verify the chosen official release before use.
+Check the downloaded archive’s
 SHA-256 against Blender's official checksum file before extraction or use.
 
 ## Security

@@ -30,14 +30,13 @@ GUIDE_LANGUAGES = frozenset({"en", "zh-CN"})
 @dataclass(frozen=True)
 class CapabilityCheck:
     id: str
-    locked_version: str
-    version_requirement: str
-    recommended_version: str
+    locked_version: str | None
+    version_requirement: str | None
+    recommended_version: str | None
     official_source: str
     integrity_method: str
     integrity_value: str
     detect_command: str
-    installation_policy: str
     installation_scope: str
     installation_methods: tuple[str, ...]
     automation_status: str
@@ -89,16 +88,15 @@ def _load_capability(hub_root: Path, relative_path: str) -> tuple[dict, str]:
     integrity = frontmatter["integrity"]
     installation = frontmatter["installation"]
     return {
-        "locked_version": frontmatter["locked_version"],
-        "version_requirement": frontmatter["version_requirement"],
-        "recommended_version": frontmatter["recommended_version"],
+        "locked_version": frontmatter.get("locked_version"),
+        "version_requirement": frontmatter.get("version_requirement"),
+        "recommended_version": frontmatter.get("recommended_version"),
         "official_source": frontmatter["official_source"],
         "integrity_method": integrity["method"],
-        "integrity_value": integrity["value"],
+        "integrity_value": integrity.get("value", ""),
         "detect_command": detect["command"],
-        "installation_policy": installation["policy"],
         "installation_scope": installation["scope"],
-        "installation_methods": tuple(installation["methods"]),
+        "installation_methods": tuple(installation.get("methods", ())),
         "automation_status": frontmatter.get("automation_status", "conditional"),
         "workspace_source": frontmatter.get("workspace_source"),
     }, detect["command"]
@@ -122,8 +120,8 @@ def _workspace_source_state(
         revision = runner(("git", "-C", str(source), "rev-parse", "HEAD")).strip()
     except (OSError, RuntimeError):
         return "unreadable", None
-    expected = metadata["locked_version"].removeprefix("git:")
-    if revision.casefold() != expected.casefold():
+    expected = (metadata["locked_version"] or "").removeprefix("git:")
+    if not expected or revision.casefold() != expected.casefold():
         return "mismatch", revision
     return "verified", revision
 
@@ -219,9 +217,9 @@ def _check_application(
             detail=str(exc),
             **metadata,
         )
-    minimum = _minimum_version(metadata["version_requirement"])
+    minimum = _minimum_version(metadata["version_requirement"] or "")
     detected = _observed_version(observed)
-    if minimum and detected and detected >= minimum:
+    if detected and (not minimum or detected >= minimum):
         status = (
             "automation-smoke-required"
             if capability_id == "app.bambu-studio"
@@ -229,8 +227,8 @@ def _check_application(
         )
         detail = (
             f"Detected compatible version {'.'.join(map(str, detected))}; "
-            f"minimum is {metadata['version_requirement']}, recommended is "
-            f"{metadata['recommended_version']}."
+            f"minimum is {metadata['version_requirement'] or 'unspecified'}, recommended is "
+            f"{metadata['recommended_version'] or 'unspecified'}."
         )
         if status == "automation-smoke-required":
             detail += " Provider smoke evidence is required before automation."
@@ -238,7 +236,7 @@ def _check_application(
         status = "version-unconfirmed"
         detail = (
             "Executable responded, but a version meeting the minimum requirement "
-            f"{metadata['version_requirement']} was not proven by the read-only "
+            f"{metadata['version_requirement'] or '(unspecified)'} was not proven by the read-only "
             "detector."
         )
     return CapabilityCheck(
@@ -364,42 +362,6 @@ def write_installation_guide(
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _legacy_guide_opening(language: str, host: str) -> list[str]:
-    if language == "zh-CN":
-        return [
-            "# 3D 打印环境安装指南",
-            "",
-            "## 范围",
-            "",
-            "Agent 不会安装桌面软件、系统级软件或 MCP 宿主配置。本指南记录只读检测结果，"
-            "并说明由使用者完成 3D 打印工作流准备的选项。",
-            "",
-            f"- 选定宿主：`{host}`",
-            "- 安装策略：先检测；本工作流能力均为 `user-managed`，由使用者选择并执行安装。",
-            "- 不得发送、排队或启动打印。",
-            "",
-            "## 当前检测结果",
-            "",
-        ]
-    return [
-        "# 3D Printing Environment Installation Guide",
-        "",
-        "## Scope",
-        "",
-        "Agent does not install user-managed desktop software, system software, or "
-        "MCP host configuration. This guide records read-only detection and the "
-        "user-performed preparation options for the 3D Printing workflow.",
-        "",
-        f"- Selected host: `{host}`",
-        "- Installation policy: detect first; every workflow capability is "
-        "`user-managed` and the user selects and performs setup.",
-        "- No action may send, queue, or start a print.",
-        "",
-        "## Current Detection",
-        "",
-    ]
-
-
 def _guide_opening(language: str, host: str) -> list[str]:
     if language == "zh-CN":
         return [
@@ -407,12 +369,12 @@ def _guide_opening(language: str, host: str) -> list[str]:
             "",
             "## 范围",
             "",
-            "Agent 不会安装桌面软件或系统级软件。本指南记录只读检测结果，"
+            "桌面软件与系统变更须获得明确授权。本指南记录只读检测结果，"
             "并说明由使用者完成 3D 打印工作流准备的选项。",
             "",
             f"- 选定宿主：`{host}`",
             "- 安装策略：先检测；MCP 源码可由 Agent 按锁定提交准备到共享工作区，"
-            "桌面软件和 MCP 宿主配置由使用者完成。",
+            "桌面软件和 MCP 宿主配置须先获得明确授权。",
             "- 不得发送、排队或启动打印。",
             "",
             "## 当前检测结果",
@@ -423,12 +385,12 @@ def _guide_opening(language: str, host: str) -> list[str]:
         "",
         "## Scope",
         "",
-        "Agent does not install desktop or system software. This guide records "
+        "Desktop and system changes require explicit authorization. This guide records "
         "read-only detection and the user-performed preparation options; the "
         "pinned MCP source may be prepared in the shared workspace.",
         "",
         f"- Selected host: `{host}`",
-        "- Installation policy: detect first; the user handles desktop software "
+        "- Installation policy: detect first; obtain authorization for desktop software "
         "and MCP host configuration, while the Agent may prepare the pinned MCP "
         "source in the shared workspace.",
         "- No action may send, queue, or start a print.",
@@ -445,7 +407,7 @@ def _detection_lines(language: str, check: CapabilityCheck) -> list[str]:
             f"  - 详情：{check.detail}",
             f"  - 检测路径：{check.executable or '未找到'}",
             f"  - 检测输出：{check.observed or '不可用'}",
-            f"  - 安装契约：`{check.installation_policy}` / "
+            f"  - 安装契约："
             f"`{check.installation_scope}` / {', '.join(check.installation_methods)}",
         ]
     return [
@@ -453,7 +415,7 @@ def _detection_lines(language: str, check: CapabilityCheck) -> list[str]:
         f"  - Detail: {check.detail}",
         f"  - Detected path: {check.executable or 'not found'}",
         f"  - Observed output: {check.observed or 'not available'}",
-        f"  - Installation contract: `{check.installation_policy}` / "
+        f"  - Installation contract: "
         f"`{check.installation_scope}` / {', '.join(check.installation_methods)}",
     ]
 
@@ -471,14 +433,14 @@ def _preparation_lines(language: str, check: CapabilityCheck) -> list[str]:
             "",
             f"### {check.id}",
             "",
-            f"- 不可变来源锁：`{check.locked_version}`",
-            f"- 最低兼容版本：`{check.version_requirement}`",
-            f"- 推荐安装版本：`{check.recommended_version}`",
+            f"- 不可变来源锁：`{check.locked_version or '—'}`",
+            f"- 最低兼容版本：`{check.version_requirement or '—'}`",
+            f"- 推荐安装版本：`{check.recommended_version or '—'}`",
             f"- 官方来源：{check.official_source}",
             f"- 完整性：`{check.integrity_method}` `{check.integrity_value}`",
             f"- 安装后只读检查：`{check.detect_command}`",
         ]
-        if check.id == "mcp.blender" and check.installation_policy == "agent-managed":
+        if check.id == "mcp.blender" and check.locked_version:
             return lines + [
                 "- Agent 可将锁定提交的 MCP 源码克隆到 `workspace/shared/mcp/blender-mcp`，"
                 "并验证 Git HEAD。",
@@ -490,7 +452,7 @@ def _preparation_lines(language: str, check: CapabilityCheck) -> list[str]:
                 "- Git 仅适用于此源码能力；验证源码后，仍需手动配置 Codex MCP 映射。",
             ]
         return lines + [
-            "- 请自行选择一种方式：复用兼容的既有安装、获取锁定的官方制品、在核对准确包名和版本后"
+            "- 请自行选择一种方式：复用兼容的既有安装、获取校验过的官方兼容制品、在核对准确包名和版本后"
             "使用系统包管理器，或按文档手动设置。"
         ]
 
@@ -498,14 +460,14 @@ def _preparation_lines(language: str, check: CapabilityCheck) -> list[str]:
         "",
         f"### {check.id}",
         "",
-        f"- Immutable source lock: `{check.locked_version}`",
-        f"- Minimum compatible version: `{check.version_requirement}`",
-        f"- Recommended installation version: `{check.recommended_version}`",
+        f"- Immutable source lock: `{check.locked_version or '—'}`",
+        f"- Minimum compatible version: `{check.version_requirement or '—'}`",
+        f"- Recommended installation version: `{check.recommended_version or '—'}`",
         f"- Official source: {check.official_source}",
         f"- Integrity: `{check.integrity_method}` `{check.integrity_value}`",
         f"- Read-only post-install check: `{check.detect_command}`",
     ]
-    if check.id == "mcp.blender" and check.installation_policy == "agent-managed":
+    if check.id == "mcp.blender" and check.locked_version:
         return lines + [
             "- The Agent may clone the locked MCP commit to "
             "`workspace/shared/mcp/blender-mcp` and verify Git HEAD.",
@@ -521,7 +483,7 @@ def _preparation_lines(language: str, check: CapabilityCheck) -> list[str]:
         ]
     return lines + [
         "- Choose one method yourself: reuse a compatible existing install, obtain "
-        "the locked official artifact, use a system package manager after checking "
+        "a verified compatible official artifact, use a system package manager after checking "
         "its exact package ID/version, or perform the documented manual setup."
     ]
 
@@ -534,7 +496,7 @@ def _safety_lines(language: str) -> list[str]:
             "",
             "- 不要从本指南运行系统包管理器、安装程序或 Git 克隆。",
             "- 不要仅凭名称接受包管理器安装；记录解析后的版本，并验证要求的版本与完整性证据。",
-            "- 若安装失败，保留错误输出并显式选择下一种方式；不要自动回退到其他安装方式。",
+            "- 准备失败时可选择其他可信方法，保留错误证据，不能跳过完整性检查或扩大权限。",
             "- 使用者完成准备后，请 Agent 重新执行只读检测、Codex 适配器 smoke 测试和所选切片器"
             " smoke 测试，再开始 Gate A/B/C 工作。",
         ]
@@ -546,7 +508,7 @@ def _safety_lines(language: str) -> list[str]:
         "- Do not accept a package-manager install merely by name; record its resolved "
         "version and verify the required version/integrity evidence.",
         "- If an installer fails, keep its error output and choose the next method "
-        "explicitly; do not automatically fall back to another method.",
+        "using the same trust, integrity and authorization boundaries.",
         "- After user-performed preparation, ask the Agent to rerun read-only "
         "detection, Codex adapter smoke, and the selected slicer smoke before "
         "starting Gate A/B/C work.",

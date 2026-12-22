@@ -2,18 +2,17 @@
 spec_version: "1.0"
 id: "cli.ffmpeg"
 type: "cli"
-locked_version: "ffmpeg-8.1-full_build-www.gyan.dev-windows-x64.exe"
-version_requirement: ">=8.1.0"
-recommended_version: "8.1.0"
 official_source: "https://ffmpeg.org/download.html"
 official_docs: "https://ffmpeg.org/ffmpeg-devices.html"
 license: "LGPL-2.1-or-later"
 last_verified: "2026-07-10"
 integrity:
-  method: "sha256"
-  value: "d1e2a156261ecc675081943197a85f08f2868784a0af499171ede89353edad31"
-  locked_version: "ffmpeg-8.1-full_build-www.gyan.dev-windows-x64.exe"
-  source: "local-installed-binary"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "d1e2a156261ecc675081943197a85f08f2868784a0af499171ede89353edad31"
+    locked_version: "ffmpeg-8.1-full_build-www.gyan.dev-windows-x64.exe"
+    source: "local-installed-binary"
 systems:
   os: {windows: "verified-local", macos: "documented", linux: "documented"}
   arch: {x64: "verified-local"}
@@ -31,8 +30,7 @@ network:
   required_for_core_use: false
 data_access: ["local audio/video source", "normalized local audio copy"]
 installation:
-  policy: "user-managed"
-  scope: "system"
+  scope: "workspace-workflow"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
 ---

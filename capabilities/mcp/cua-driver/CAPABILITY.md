@@ -2,7 +2,6 @@
 spec_version: "1.0"
 id: "mcp.cua-driver"
 type: "mcp"
-locked_version: "0.23.2"
 version_requirement: ">=0.23.2"
 recommended_version: "0.23.2"
 official_source: "https://github.com/trycua/cua"
@@ -10,10 +9,12 @@ official_docs: "https://github.com/trycua/cua/blob/main/libs/cua-driver/README.m
 license: "MIT"
 last_verified: "2026-09-07"
 integrity:
-  method: "sha256"
-  value: "413e20eda0a224ae57d87ddf181520957e49ee9904f3deb9a92bc61b6367e01e"
-  locked_version: "0.23.2"
-  source: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.23.2/checksums.txt"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "413e20eda0a224ae57d87ddf181520957e49ee9904f3deb9a92bc61b6367e01e"
+    locked_version: "0.23.2"
+    source: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.23.2/checksums.txt"
 systems:
   os: {windows: "documented", macos: "documented", linux: "documented-upstream-not-workflow-v1"}
   arch: {x64: "documented", arm64: "documented"}
@@ -31,7 +32,6 @@ permissions: ["desktop accessibility inspection", "window-scoped and explicit de
 network: {required_for_install: true, required_for_core_use: false, telemetry_default_upstream: true, workflow_policy: "disable telemetry"}
 data_access: ["titles and accessibility trees of selected desktop windows", "screenshots of selected desktop windows or the explicit primary desktop", "user-authorized text and input events"]
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "official-artifact", "manual"]
 automation_status: "conditional"
@@ -44,7 +44,7 @@ automation_status: "conditional"
 
 ## 官方获取与文档
 
-唯一官方来源是 `https://github.com/trycua/cua`，锁定稳定 SemVer 发布 `cua-driver-rs-v0.23.2`。GitHub 因 monorepo 发布策略显示 Pre-release，但该发布说明明确普通 SemVer 是稳定通道。`checksums.txt` 的 SHA-256 是 `413e20eda0a224ae57d87ddf181520957e49ee9904f3deb9a92bc61b6367e01e`。官方 Windows 安装器使用的完整 x86_64 资产 `cua-driver-rs-0.23.2-windows-x86_64.zip` 哈希为 `acb0e44ba75ccc2669186665182a01b9517a71a82e81625b4f9f555b455e7a05`；只含二进制的替代资产哈希为 `27a41831d5dda71082b58154ff87966a9ad8131ce66e8060da2d860558655c13`。必须按实际安装方法核对对应资产，不能混用，也不能使用 nightly。
+唯一官方来源是 `https://github.com/trycua/cua`，历史核验的稳定 SemVer 发布为 `cua-driver-rs-v0.23.2`。GitHub 因 monorepo 发布策略显示 Pre-release，但该发布说明明确普通 SemVer 是稳定通道。`checksums.txt` 的 SHA-256 是 `413e20eda0a224ae57d87ddf181520957e49ee9904f3deb9a92bc61b6367e01e`。官方 Windows 安装器使用的完整 x86_64 资产 `cua-driver-rs-0.23.2-windows-x86_64.zip` 哈希为 `acb0e44ba75ccc2669186665182a01b9517a71a82e81625b4f9f555b455e7a05`；只含二进制的替代资产哈希为 `27a41831d5dda71082b58154ff87966a9ad8131ce66e8060da2d860558655c13`。必须按实际安装方法核对对应资产，不能混用，也不能使用 nightly。
 
 ## 系统、架构、运行时和硬件支持
 
@@ -60,7 +60,7 @@ Codex、OpenClaw、Claude Code 和 Hermes 只有在当前任务实际列出 Cua 
 
 ## 各系统安装
 
-安装属于 user-managed system 级变更。Windows 官方发布入口是 `https://cua.ai/driver/install.ps1`，会写用户目录、用户 PATH 并尝试注册登录自启动任务。macOS 官方发布入口是 `https://cua.ai/driver/install.sh`，会安装签名应用并要求用户在系统设置授予两项 TCC 权限。执行前必须展示锁定版本、平台资产 SHA-256、路径、网络、服务或自启动影响、权限和卸载方式并单独确认；不得直接执行搜索结果中的管道安装命令。
+安装涉及系统配置，须获得明确授权。Windows 官方发布入口是 `https://cua.ai/driver/install.ps1`，会写用户目录、用户 PATH 并尝试注册登录自启动任务。macOS 官方发布入口是 `https://cua.ai/driver/install.sh`，会安装签名应用并要求用户在系统设置授予两项 TCC 权限。执行前必须展示实际版本、平台资产 SHA-256、路径、网络、服务或自启动影响、权限和卸载方式并核对已有授权范围，缺少授权时确认；不得直接执行搜索结果中的管道安装命令。
 
 ## 调用示例和成功判据
 

@@ -33,8 +33,7 @@ def test_funasr_agent_installation_uses_the_hashed_windows_py312_lock():
     lock = FUNASR_LOCK.read_text(encoding="utf-8")
 
     assert frontmatter["installation"] == {
-        "policy": "agent-managed",
-        "scope": "global-runtime",
+        "scope": "workspace-shared",
         "methods": ["existing", "pip", "uv"],
     }
     assert "funasr-windows-py312.lock" in body
@@ -73,8 +72,7 @@ def test_voxcpm_is_optional_and_uses_the_hashed_windows_py312_lock():
 
     assert frontmatter["id"] == "model.voxcpm"
     assert frontmatter["installation"] == {
-        "policy": "agent-managed",
-        "scope": "global-runtime",
+        "scope": "workspace-shared",
         "methods": ["existing", "pip", "uv"],
     }
     assert frontmatter["network"]["required_for_core_use"] is False

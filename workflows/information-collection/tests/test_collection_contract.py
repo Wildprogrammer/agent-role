@@ -29,7 +29,7 @@ def test_information_collection_skill_declares_safe_first_phase_boundaries():
         "部分成功",
         "%USERPROFILE%/.openclaw/skills",
         "普通解析模块",
-        "中风险",
+        "按 Hub 总规范先检查现有能力",
         "手动任务",
         "已批准的定时任务",
         "全部失败",
@@ -83,9 +83,9 @@ def test_information_collection_browser_and_tavily_guidance_preserves_operationa
         "setx TAVILY_API_KEY",
         "不得通过对话、仓库文件或运行记录接收 API Key",
         "发现线索而非最终事实依据",
-        "缺少 Playwright 或 `playwright-cli` 时，先向用户询问是否安装",
-        "对应能力的 `installation` 合约",
-        "浏览器内核仍需单独的高风险确认",
+        "可自主准备专用环境的普通包",
+        "核验来源与实际调用",
+        "浏览器内核下载、全局安装和已有共享环境变更另需明确授权",
     ):
         assert rule in body
 

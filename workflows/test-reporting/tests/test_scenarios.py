@@ -97,6 +97,10 @@ def _python_files(root: Path) -> list[Path]:
     for directory, dirnames, filenames in os.walk(root, followlinks=False):
         kept: list[str] = []
         for name in dirnames:
+            # Installed SDKs and checkouts in the Hub workspace are third-party
+            # inputs, not sources of the report model.
+            if Path(directory) == root and name.lower() == "workspace":
+                continue
             if name.lower() in excluded:
                 continue
             candidate = Path(directory) / name

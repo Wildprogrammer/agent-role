@@ -19,6 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     wheels.add_argument("--hub-root", required=True)
     wheels.add_argument("--python", required=True)
     wheels.add_argument("--destination", required=True)
+    wheels.add_argument("--requirement", action="append", default=[])
     wheels.add_argument("--requirement-lock", action="append", default=[])
 
     preview = commands.add_parser("preview")
@@ -58,7 +59,8 @@ def main(
             result = prepare_wheelhouse(hub_root, _absolute(args.python, "--python"),
                                         _absolute(args.destination, "--destination"),
                                         tuple(_absolute(item, "--requirement-lock")
-                                              for item in args.requirement_lock))
+                                              for item in args.requirement_lock),
+                                        tuple(args.requirement))
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
             return 0
         if args.command == "preview":

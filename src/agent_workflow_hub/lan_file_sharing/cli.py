@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="lan-file-sharing",
         description=(
             "Run Dufs, a limited Python http.server fallback, or an "
-            "optional user-managed ngrok tunnel."
+            "optional configured ngrok tunnel."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser(
         "install",
-        help="install the confirmed official Dufs artifact",
+        help="install the digest-verified official Dufs artifact",
     )
     _add_hub_root(install)
     install.add_argument("--confirmed-asset-sha256", required=True, type=_sha256)
@@ -122,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     tunnel = commands.add_parser(
         "tunnel",
-        help="run a user-managed ngrok HTTP tunnel in the foreground",
+        help="run a configured ngrok HTTP tunnel in the foreground",
     )
     tunnel.add_argument("--port", required=True, type=_port)
     tunnel.add_argument(

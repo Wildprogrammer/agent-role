@@ -58,7 +58,7 @@ preview 要求 `script_path` 为可读的绝对路径，绑定文件 SHA，并�
 
 ## 可选完整启用
 
-核心部署也支持顶层 `runtime` 的[独立运行副本](standalone-runtime.md)，不必启用模型或 Gateway 迁移。默认由系统 Python 运行源码副本，用户明确要求隔离时才新建私有环境；资源副本先验证，随后才设置 Profile 的 Persona 和 MCP 引用。
+核心部署也支持顶层 `runtime` 的[独立运行副本](standalone-runtime.md)，不必启用模型或 Gateway 迁移。默认由系统 Python 运行源码副本，有隔离需求时可自主新建私有环境；资源副本先验证，随后才设置 Profile 的 Persona 和 MCP 引用。
 
 `host_options.mcp_servers` 使用与 DSH 相同的显式字段（`workflow`、`server_name`、`command`、`args`、`cwd`），适配器通过 Hermes 原生 `config set mcp_servers.<name>.<key>` 设置 command/args/cwd，并保留旧值用于事务恢复；不整文件替换用户配置。Hub MCP 默认改用系统 Python加版本副本启动器，isolated 模式才改用 runtime 私有 Python；第三方 MCP 不改写。适配器回读映射，不把无工具身份冒烟作为真实工具调用证据；配置了 MCP 时保留 `partially_verified`。既有 Hermes 不会因准备 DSH 部署而被修改。
 

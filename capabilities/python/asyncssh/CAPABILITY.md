@@ -2,22 +2,23 @@
 spec_version: "1.0"
 id: "python.asyncssh"
 type: "python"
-locked_version: "2.24.0"
 version_requirement: ">=2.24.0"
 recommended_version: "2.24.0"
-official_source: "https://pypi.org/project/asyncssh/2.24.0/"
+official_source: "https://pypi.org/project/asyncssh/"
 official_docs: "https://asyncssh.readthedocs.io/en/stable/"
 license: "EPL-2.0 OR GPL-2.0-or-later"
 last_verified: "2026-09-01"
 integrity:
-  method: "sha256"
-  value: "9abd46300adcb6d4b73269b34c53cd0d17a138b9a22b5b38008ce7d5808734b7"
-  locked_version: "2.24.0"
-  source: "https://files.pythonhosted.org/packages/3e/29/908ce0ca5e8cae76662e354a0f08df552d6d221844748b9e5ca06051cc44/asyncssh-2.24.0-py3-none-any.whl"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "9abd46300adcb6d4b73269b34c53cd0d17a138b9a22b5b38008ce7d5808734b7"
+    locked_version: "2.24.0"
+    source: "https://files.pythonhosted.org/packages/3e/29/908ce0ca5e8cae76662e354a0f08df552d6d221844748b9e5ca06051cc44/asyncssh-2.24.0-py3-none-any.whl"
 systems:
   os: {windows: "verified-wheel", macos: "documented", linux: "documented"}
   arch: {x64: "verified-wheel", arm64: "documented"}
-  runtimes: ["CPython 3.13 Windows x64 for agent-managed install", "Python >= 3.10 source compatibility"]
+  runtimes: ["CPython 3.13 Windows x64 for tested wheel", "Python >= 3.10 source compatibility"]
 hosts:
   codex: "unverified"
   openclaw: "unverified"
@@ -28,7 +29,7 @@ detect: {mode: "read-only", command: "python -c \"import asyncssh; print(asyncss
 permissions: ["open configured SSH connections", "read and write configured remote paths", "write workflow-private host-key and result state"]
 network: {required_for_install: true, required_for_core_use: true}
 data_access: ["configured SSH targets", "remote command input and output", "configured file transfer paths", "workflow-private known-hosts state"]
-installation: {policy: "agent-managed", scope: "workspace-workflow", methods: ["existing", "uv"]}
+installation: {scope: "workspace-workflow", methods: ["existing", "uv"]}
 automation_status: "conditional"
 ---
 
@@ -40,7 +41,7 @@ automation_status: "conditional"
 
 ## 官方获取与文档
 
-Windows x64 自动准备只使用 frontmatter 锁定的 AsyncSSH 2.24.0 官方通用 wheel，以及 `workflows/ssh-operations/references/runtime-windows-py313.lock` 中完整的哈希依赖集。不得使用 latest、第三方镜像或开发分支替代。
+普通安装从官方 PyPI 解析最新稳定兼容版并核验对应制品。工作流附带的 Windows 哈希锁可用于复现已测试组合。
 
 ## 系统、架构、运行时和硬件支持
 
@@ -56,17 +57,17 @@ Windows x64 自动准备只使用 frontmatter 锁定的 AsyncSSH 2.24.0 官方�
 
 ## 各系统安装
 
-安装前报告专用运行时绝对路径、锁定版本、哈希锁、PyPI 网络访问、预计写入和删除该专用运行时的回滚方式。得到一次普通环境准备确认后，在工作流私有虚拟环境中执行：
+先检测兼容环境。缺失时可自主创建工作流专用环境并通过 pip 或 uv 等准备 asyncssh。下例仅用于复现已测试的哈希锁。
 
 ```powershell
 uv pip install --python <WORKFLOW_PYTHON> --require-hashes -r <HUB_ROOT>/workflows/ssh-operations/references/runtime-windows-py313.lock
 ```
 
-其他受支持系统使用同一锁定版本，并按系统生成和审查独立哈希锁后安装；不得复用 Windows 平台解析结果冒充对应系统已验证。
+其他受支持系统选择兼容版本，并按系统生成和审查独立哈希锁后安装；不得复用 Windows 平台解析结果冒充对应系统已验证。
 
 ## 调用示例和成功判据
 
-成功判据：版本为 2.24.0；自动化测试能够启动临时 AsyncSSH 服务端，以密码和密钥连接，验证 TOFU 记录与变更拒绝、关联命令、文件传输和端口转发；真实 Windows/macOS/Linux 结果按实际已验证范围分别记录。
+成功判据：版本满足兼容要求；自动化测试能够启动临时 AsyncSSH 服务端，以密码和密钥连接，验证 TOFU 记录与变更拒绝、关联命令、文件传输和端口转发；真实 Windows/macOS/Linux 结果按实际已验证范围分别记录。
 
 ## 权限、网络、数据和遥测
 

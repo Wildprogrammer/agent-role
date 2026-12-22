@@ -72,6 +72,7 @@ def test_relative_config_is_json_input_error(capsys) -> None:
 
 
 def test_health_reports_missing_lancedb_without_installing(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "compatible_import", lambda *args: None)
     monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: None)
 
     code = cli.main(["health", "--config", str(config_file(tmp_path))])
@@ -80,7 +81,7 @@ def test_health_reports_missing_lancedb_without_installing(tmp_path: Path, capsy
     assert code == 3
     assert result["status"] == "needs_dependency"
     assert result["dependencies"]["lancedb"] is False
-    assert result["actions"] == ["prepare the workflow's locked Python runtime"]
+    assert result["actions"] == ["prepare a compatible workflow Python runtime"]
 
 
 def test_health_ignores_host_proxy_for_loopback_model_check(
@@ -118,6 +119,7 @@ def test_health_ignores_host_proxy_for_loopback_model_check(
         options.update(kwargs)
         return LocalClient()
 
+    monkeypatch.setattr(cli, "compatible_import", lambda *args: "0.38.0")
     monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: object())
     monkeypatch.setattr(cli.httpx, "Client", build_client)
     monkeypatch.setattr(cli, "OllamaEmbeddingClient", HealthyEmbedder)

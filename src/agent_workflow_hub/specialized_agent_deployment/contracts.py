@@ -182,6 +182,29 @@ def _absolute(value: object, name: str) -> str:
     return str(Path(text))
 
 
+def runtime_requirements(values: object) -> tuple[str, ...]:
+    """Only plain release requirements, never a URL, path, marker or pip option."""
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
+    result: dict[str, str] = {}
+    for item in _tuple(values, "runtime.requirements"):
+        if (not isinstance(item, str) or "===" in item or
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+*,!~=< >\[\]-]*", item)):
+            raise DeploymentContractError("invalid runtime requirement")
+        try:
+            req = Requirement(item)
+        except InvalidRequirement as exc:
+            raise DeploymentContractError("invalid runtime requirement") from exc
+        if req.url or req.marker or req.name.lower().endswith((".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
+            raise DeploymentContractError("runtime requirements must name index packages")
+        name = canonicalize_name(req.name)
+        if name in result:
+            raise DeploymentContractError("runtime requirements must be unique")
+        result[name] = str(req)
+    return tuple(result.values())
+
+
 def _tuple(value: object, name: str) -> tuple[object, ...]:
     if type(value) not in (list, tuple):
         raise DeploymentContractError(f"{name} must be an array")
@@ -464,8 +487,8 @@ class DeploymentRequest:
             )
             if mode not in {"system-source", "isolated"}:
                 raise DeploymentContractError("unsupported runtime mode")
-            fields = {"mode", "python", "wheelhouse", "destination", "requirement_locks"}
-            data = _mapping(self.runtime, fields, optional={"mode", "requirement_locks"})
+            fields = {"mode", "python", "wheelhouse", "destination", "requirement_locks", "requirements"}
+            data = _mapping(self.runtime, fields, optional={"mode", "requirement_locks", "requirements"})
             normalized = {
                 "mode": cast(str, mode),
                 "python": _absolute(data["python"], "runtime.python"),
@@ -481,6 +504,8 @@ class DeploymentRequest:
             if len(locks) != len(set(locks)):
                 raise DeploymentContractError("runtime requirement locks must be unique")
             normalized["requirement_locks"] = locks
+            if "requirements" in data:
+                normalized["requirements"] = runtime_requirements(data["requirements"])
             object.__setattr__(self, "runtime", MappingProxyType(normalized))
 
     @classmethod

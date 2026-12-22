@@ -1,7 +1,7 @@
 ---
 name: lan-file-sharing
 description: Use when an agent needs temporary local, LAN, or explicitly approved public file sharing through Dufs, Python http.server fallback, or an optional ngrok tunnel.
-compatibility: Agent Workflow Hub spec 1.0; requires Python 3.11+, with Dufs >=0.46.0 and user-managed ngrok as optional capabilities.
+compatibility: Agent Workflow Hub spec 1.0; requires Python 3.11+, with Dufs >=0.46.0 and configured ngrok as optional capabilities.
 metadata:
   spec-version: "1.0"
   workflow-version: "0.3.0"
@@ -23,14 +23,14 @@ metadata:
 
 ## 用途与触发条件
 
-优先用固定版本 Dufs 提供本地或局域网文件服务；Dufs 不可用、用户不愿安装且只需临时下载时，可直接使用 Python `http.server`；用户明确要求公网访问时，可把已启动的本地 HTTP 端口交给用户管理的 ngrok。工作流只负责编排原生进程，不重新实现任何服务或隧道协议。
+优先复用通过兼容性检测的 Dufs 提供本地或局域网文件服务；Dufs 不可用、用户不愿安装且只需临时下载时，可直接使用 Python `http.server`；用户明确要求公网访问时，可把已启动的本地 HTTP 端口交给用户管理的 ngrok。工作流只负责编排原生进程，不重新实现任何服务或隧道协议。
 
 ## 非目标
 
 - 不复制 Dufs 的参数模型、HTTP/WebDAV 行为、权限系统或后台服务管理。
 - 不把任一安全子集描述成 Dufs 的完整能力。
 - 不把 `http.server` 冒充 Dufs：它没有上传、删除、认证、搜索、归档或 Dufs 配置能力。
-- 不安装、认证或管理 ngrok 账户，不读取或记录 authtoken，也不自动选择其它隧道服务。
+- 不代为认证或管理 ngrok 账户，不读取或记录 authtoken，也不自动选择其它隧道服务。
 - 不自动修改防火墙、网络配置、系统服务或路由器设置。
 - Hub 安装使用固定版本和清单摘要，安装范围限于工作区。不得用包管理器、Docker、Cargo、Git clone 或系统级安装替代 Hub 的安装流程。
 
@@ -48,11 +48,11 @@ Dufs 模式的输入是所选 Dufs 的原生 argv，放在 `run` 的 `--` 之后
 
 ## 依赖和运行前检查
 
-需要 Dufs 时先运行 `doctor`。它优先复用 PATH 中稳定版 Dufs 0.46.0 或更新版本，检查其帮助是否包含绑定、端口、认证和配置选项。也可给 `doctor` 和 `run` 传入同一个 `--dufs-path <ABSOLUTE_DUFS_PATH>`。PATH 中没有兼容版本时，检查 Hub 安装的 Dufs 0.46.0 和 SHA-256。缺少运行时时，展示候选 URL、大小、归档摘要、可执行文件摘要和目标目录；得到中风险安装确认后才运行 `install`。用户拒绝安装且需求仅为临时只读下载时改用基础模式，不把基础模式作为 Dufs 功能等价替代。
+需要 Dufs 时先运行 `doctor`。它优先复用 PATH 中稳定版 Dufs 0.46.0 或更新版本，检查其帮助是否包含绑定、端口、认证和配置选项。也可给 `doctor` 和 `run` 传入同一个 `--dufs-path <ABSOLUTE_DUFS_PATH>`。PATH 中没有兼容版本时，检查 Hub 安装的 Dufs 0.46.0 和 SHA-256。缺少运行时时，展示候选 URL、大小、归档摘要、可执行文件摘要和目标目录；校验官方制品和目标后可在工作区新目录自主运行 `install`。用户拒绝安装且需求仅为临时只读下载时改用基础模式，不把基础模式作为 Dufs 功能等价替代。
 
 固定资产来自 `cli.dufs` 的 `assets-v0.46.0.json`。安装只写入 `<HUB_ROOT>/workspace/shared/runtimes/dufs/0.46.0/`，不写系统目录。
 
-基础模式使用运行当前脚本的 Python 标准库，不新增依赖。公网模式只使用 PATH 中已安装且通过 `ngrok version` 检测的 ngrok；未认证时让用户在对话外按官方流程配置 authtoken，不要求用户把密钥发给 Agent。
+基础模式使用运行当前脚本的 Python 标准库，不新增依赖。缺失时可将官方 ngrok CLI 准备到专用目录，仅对当前进程设置 PATH。公网模式只使用 PATH 中通过 `ngrok version` 检测的 ngrok；未认证时让用户在对话外按官方流程配置 authtoken，不要求用户把密钥发给 Agent。
 
 ## 系统修改与权限影响
 
@@ -65,7 +65,7 @@ Dufs 模式的输入是所选 Dufs 的原生 argv，放在 `run` 的 `--` 之后
 ## 执行步骤
 
 1. 先按需求选服务端：需要完整能力时选 Dufs；只需临时下载且不安装 Dufs 时选基础模式。
-2. Dufs 模式运行 `doctor`，必要时展示固定候选并确认安装，然后用 `run` 原样传递批准参数。
+2. Dufs 模式运行 `doctor`，必要时验证固定候选并安装，然后用 `run` 原样传递批准参数。
 3. 基础模式展示目录、符号链接风险、绑定地址和端口，然后用 `serve-basic` 前台启动。
 4. 从本机或获准的 LAN 客户端验证本地服务；不要在服务端尚未可用时启动隧道。
 5. 仅当用户明确要求公网发布时，展示本地端口、公开范围和 ngrok 保护策略，随后用 `tunnel` 启动第二个前台进程。读取 ngrok 原生输出取得公网 URL，并从获准客户端验证。
@@ -73,7 +73,7 @@ Dufs 模式的输入是所选 Dufs 的原生 argv，放在 `run` 的 `--` 之后
 
 ## 人工确认门
 
-- 安装确认只授权下载并写入报告中的固定 Dufs 资产。
+- `--confirmed-asset-sha256` 绑定 doctor 返回的固定资产摘要。Agent 可直接传入已核验的值。安装权限不包含启动、覆盖共享版本或公开隧道。
 - 启动确认只授权当前原生参数所描述的监听和数据权限。
 - 基础模式必须明确用户接受功能受限、无认证和符号链接风险；不得静默降级。
 - 公网隧道必须单独确认；本地或 LAN 启动确认不包含公网发布。无认证公开时必须明确告知任何获得 URL 的人都可能访问服务内容。

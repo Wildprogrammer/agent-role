@@ -1,7 +1,7 @@
 ---
 name: esp32-android-input
 description: Use when an Agent needs the upstream ESP32 Android stdio MCP for Android screenshots and selected HID input, with explicit device, transport, firmware, and action-verification safeguards.
-compatibility: Agent Workflow Hub spec 1.0; adapts the user-managed esp32-android-agent upstream without changing Android, firmware, or host configuration automatically.
+compatibility: Agent Workflow Hub spec 1.0; adapts the configured esp32-android-agent upstream without changing Android, firmware, or host configuration automatically.
 metadata:
   spec-version: "1.0"
   workflow-version: "0.2.0"
@@ -49,7 +49,7 @@ ESP32-S3 需要额外给出 USB OTG/供电/数据线拓扑和手机端实际 HID
 
 完整阅读 [MCP 接入](references/mcp-integration.md) 和 `capabilities/mcp/esp32-android-agent/CAPABILITY.md`。先只读检查 Python、Android Platform Tools、授权 ADB、上游固定提交、MCP extra、工作台服务版本、设备连接、截图路径、输入路由和紧急停止是否可用。工具存在不等于手机已授权或 HID 已被系统接受。
 
-上游 `esp32-android-agent`、手机调试授权、蓝牙/USB 配对和固件均为用户管理能力。缺少其中任一项时只生成指导态报告，不自动烧录、重启工作台、配对设备或修改宿主 MCP 注册。获用户授权准备工作区依赖时，只能在 `workspace/shared/mcp/esp32-android-agent` 按 capability 固定提交创建独立 checkout/venv，不改上游源码、系统 Python 或 DSH 配置。
+可在 `workspace/shared/mcp/esp32-android-agent` 自主准备上游固定提交的独立 checkout 和专用 venv，核对 Git HEAD 与 MCP 入口。手机调试授权、蓝牙/USB 配对和固件按设备边界处理，不自动烧录、重启工作台、配对设备或修改宿主 MCP 注册，不改上游源码、系统 Python 或 DSH 配置。
 
 ## 系统修改与权限影响
 
@@ -68,7 +68,7 @@ ESP32-S3 需要额外给出 USB OTG/供电/数据线拓扑和手机端实际 HID
 
 ## 人工确认门
 
-下载、克隆、依赖安装、ESP32 烧录、Android 调试授权、蓝牙/USB 配对、服务配置保存、MCP 宿主注册和任何手机业务动作都需要本次任务对应的明确授权。实际应用内提交、支付、发送消息、发帖、删除或账号变更仍由上游手机自动化工作流的更严格确认规则管理。
+专用环境普通包和必要官方仓库可按需自主准备。ESP32 烧录、Android 调试授权、蓝牙/USB 配对、服务配置保存、MCP 宿主注册和任何手机业务动作都需要本次任务对应的明确授权。实际应用内提交、支付、发送消息、发帖、删除或账号变更仍由上游手机自动化工作流的更严格确认规则管理。
 
 ## 失败恢复
 

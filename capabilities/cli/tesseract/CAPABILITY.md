@@ -2,16 +2,17 @@
 spec_version: "1.0"
 id: "cli.tesseract"
 type: "cli"
-locked_version: "git:3b7c70e34dea179549ed3e995872e2e019eb8477"
-version_requirement: ">=5.5.1"
-recommended_version: "5.5.1"
 official_source: "https://github.com/tesseract-ocr/tesseract"
 official_docs: "https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html"
 license: "Apache-2.0"
 last_verified: "2026-07-15"
 integrity:
-  method: "git-commit"
-  value: "3b7c70e34dea179549ed3e995872e2e019eb8477"
+  method: "official-release"
+  reference:
+    method: "git-commit"
+    value: "3b7c70e34dea179549ed3e995872e2e019eb8477"
+    locked_version: "git:3b7c70e34dea179549ed3e995872e2e019eb8477"
+    source: "https://github.com/tesseract-ocr/tesseract"
 systems:
   os: {windows: "documented", macos: "documented", linux: "documented"}
   arch: {x64: "documented", arm64: "conditional-local-smoke"}
@@ -32,8 +33,7 @@ network:
   required_for_core_use: false
 data_access: ["explicit local image inputs", "explicit local executable", "explicit local tessdata directory", "explicit output path when requested"]
 installation:
-  policy: "user-managed"
-  scope: "system"
+  scope: "workspace-workflow"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 ---
 # Tesseract
@@ -44,11 +44,11 @@ Tesseract 是 `image-ocr` 的可选本地后备 OCR 引擎，只有用户明确�
 
 ## 官方获取与文档
 
-源码与命令行用法以官方仓库和 tessdoc 为准。锁定版本对应 Tesseract 5.5.1 源码 tag 的不可变提交；使用者需记录自己实际安装二进制与语言数据的来源和哈希。
+源码与命令行用法以官方仓库和 tessdoc 为准。历史验证版本对应 Tesseract 5.5.1 源码 tag 的不可变提交；使用者需记录自己实际安装二进制与语言数据的来源和哈希。
 
 ## 系统、架构、运行时和硬件支持
 
-支持情况以本机 `--version`、可执行路径和 `tessdata` 目录的只读检查为准。所有语言包由使用者管理，不由 Agent 自动安装。
+支持情况以本机 `--version`、可执行路径和 `tessdata` 目录的只读检查为准。语言模型下载须明确授权。
 
 ## 五种宿主兼容矩阵
 

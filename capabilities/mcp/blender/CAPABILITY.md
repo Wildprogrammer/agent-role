@@ -28,7 +28,6 @@ network:
   default_policy: "DISABLE_TELEMETRY=true"
 data_access: ["Blender scene", "optional online asset services after opt-in"]
 installation:
-  policy: "agent-managed"
   scope: "workspace-shared"
   methods: ["existing", "git"]
 workspace_source: "workspace/shared/mcp/blender-mcp"
@@ -43,10 +42,10 @@ the host MCP configuration and any Blender Python to execute.
 
 ## Install
 
-The source is an `agent-managed` shared workspace dependency. When no matching
+The source is a shared workspace dependency. When no matching
 source exists, the Agent may clone the official repository to
 `workspace/shared/mcp/blender-mcp` at the locked commit and verify `git HEAD`.
-The Codex MCP host mapping remains user-managed: the Agent must not register or
+The Agent must not register the Codex MCP host mapping or
 edit host configuration without a separate explicit approval.
 
 Use the checked-out source at `workspace/shared/mcp/blender-mcp` when preparing

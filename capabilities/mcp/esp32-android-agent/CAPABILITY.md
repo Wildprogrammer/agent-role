@@ -25,7 +25,6 @@ permissions: ["read the selected Android screen through authorized ADB", "send o
 network: {required_for_install: true, required_for_core_use: false, default_policy: "loopback-only MCP bridge"}
 data_access: ["selected phone screenshot returned as MCP image content to the selected Agent", "current workbench device, input-mode and calibration state"]
 installation:
-  policy: "user-managed"
   scope: "workspace-shared"
   methods: ["existing", "git"]
 workspace_source: "workspace/shared/mcp/esp32-android-agent"
@@ -60,7 +59,7 @@ Codex: conditional；OpenClaw: unverified；Claude Code: unverified；Hermes: un
 
 ## 各系统安装
 
-工作台和 MCP bridge 使用用户管理的独立 checkout 与 `.venv`。固定来源 checkout 位于 `workspace/shared/mcp/esp32-android-agent`，MCP extra 由该目录的 Python 执行 `pip install -e "./server[mcp]"` 安装。安装只修改该工作区，不改系统 Python、Hub requirements、固件或 DSH profile。新安装、依赖安装与宿主注册需符合当前任务授权；不以 `npx`、全局 pip 或系统级安装替代。
+工作台和 MCP bridge 可自动准备独立 checkout 与 `.venv`。固定来源 checkout 位于 `workspace/shared/mcp/esp32-android-agent`，MCP extra 由该目录的 Python 执行 `pip install -e "./server[mcp]"` 安装。安装只修改该工作区，不改系统 Python、Hub requirements、固件或 DSH profile。新安装、依赖安装与宿主注册需符合当前任务授权；不以 `npx`、全局 pip 或系统级安装替代。
 
 ## 调用示例和成功判据
 

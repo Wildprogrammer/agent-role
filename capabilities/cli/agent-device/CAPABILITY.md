@@ -27,7 +27,7 @@ detect: {mode: "read-only", command: "agent-device --version"}
 permissions: ["enumerate and control the explicitly selected mobile device", "start the local agent-device daemon and session", "write workflow-private screenshots, logs, scripts, and evidence"]
 network: {required_for_install: true, required_for_core_use: false}
 data_access: ["accessibility snapshots and screenshots from the selected device", "user-approved text and gestures", "device logs requested by the workflow"]
-installation: {policy: "agent-managed", scope: "workspace-shared", methods: ["existing", "npm"]}
+installation: {scope: "workspace-shared", methods: ["existing", "npm"]}
 automation_status: "conditional"
 ---
 
@@ -55,7 +55,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 均可通过工作流 CLI �
 
 ## 各系统安装
 
-安装目的地固定为 `<HUB_ROOT>/workspace/shared/runtimes/agent-device/0.21.19/`。确认 Node.js 版本、目标路径、网络和回滚范围后，以参数数组执行：
+安装目的地固定为 `<HUB_ROOT>/workspace/shared/runtimes/agent-device/0.21.19/`。核验 Node.js 版本、目标路径、网络和回滚范围后，以参数数组执行：
 
 ```text
 npm install --prefix <DESTINATION> --omit=dev --save-exact agent-device@0.21.19

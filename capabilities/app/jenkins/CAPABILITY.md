@@ -2,18 +2,19 @@
 spec_version: "1.0"
 id: "app.jenkins"
 type: "app"
-locked_version: "jenkins-2.568.1"
 version_requirement: ">=2.479.0"
 recommended_version: "2.568.1"
-official_source: "https://get.jenkins.io/war-stable/2.568.1/jenkins.war"
+official_source: "https://get.jenkins.io/war-stable/"
 official_docs: "https://www.jenkins.io/doc/book/installing/"
 license: "MIT"
 last_verified: "2026-07-23"
 integrity:
-  method: "sha256"
-  value: "58f24f3965fbef7708629fbe158d51bf138ffd577cadbc86b46367e8ad0beb83"
-  locked_version: "jenkins-2.568.1"
-  source: "https://www.jenkins.io/download/"
+  method: "official-release"
+  reference:
+    method: "sha256"
+    value: "58f24f3965fbef7708629fbe158d51bf138ffd577cadbc86b46367e8ad0beb83"
+    locked_version: "jenkins-2.568.1"
+    source: "https://www.jenkins.io/download/"
 systems:
   os: {windows: "documented", macos: "documented", linux: "documented"}
   arch: {x64: "documented", arm64: "documented"}
@@ -37,7 +38,6 @@ data_access:
   - "configured Controller metadata and item configuration"
   - "build, queue, log and artifact metadata allowed by Jenkins RBAC"
 installation:
-  policy: "user-managed"
   scope: "system"
   methods: ["existing", "manual", "official-artifact", "package-manager"]
 automation_status: "conditional"
@@ -52,11 +52,7 @@ typed create/read/update operations and minimal read-only node summaries.
 
 ## Install
 
-Jenkins is a user-managed system service. The Agent first performs read-only
-detection. It never downloads, installs, upgrades, starts, stops, reconfigures, or
-registers Jenkins. If Jenkins is unavailable, it writes guidance in the current user
-language that references the locked official artifact, Java requirement, checksum,
-disk/network effects, permissions, rollback, and read-only verification.
+Detect the configured service first. Controller installation, upgrades, service management and host registration require separate, explicit authorization. A Jenkins API task alone only allows connection to the configured instance.
 
 ## Security
 
@@ -115,8 +111,7 @@ and build history.
 
 ## 官方获取与文档
 
-官方来源、文档、固定版本和 SHA-256 在 frontmatter 中声明。用户自行选择 Windows 安装包、WAR、
-Docker 或受支持的软件源；Agent 不替用户执行下载、安装或服务注册。
+使用 Jenkins 官方稳定版及对应校验值。控制器安装、升级、启停和服务配置均须明确授权。
 
 ## 系统、架构、运行时和硬件支持
 
@@ -135,8 +130,7 @@ Java 21 或更高版本；具体硬件、端口、数据目录和服务帐户由
 
 ## 各系统安装
 
-这是 `user-managed` 的系统能力。缺失时仅输出当前用户语言的官方安装指导，包括 Java 前置、
-锁定版本、校验、端口、网络、服务权限、数据目录、回退与只读检查。
+检查 Java 前置条件、端口、网络、权限、数据目录和回退方案。缺失时说明影响，不因普通 API 调用自行变更服务。
 
 ## 调用示例和成功判据
 

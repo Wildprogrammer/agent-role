@@ -34,7 +34,7 @@ def test_workflow_declares_exact_contract() -> None:
     contract = validate_skill(SKILL_PATH, frontmatter, body)
 
     assert contract.name == "specialized-agent-deployment"
-    assert contract.metadata["workflow-version"] == "0.9.0"
+    assert contract.metadata["workflow-version"] == "0.10.0"
     assert json.loads(contract.metadata["required-capabilities"]) == []
     assert "roles" not in contract.metadata
     assert json.loads(contract.metadata["entrypoints"]) == EXPECTED_ENTRYPOINTS
@@ -96,7 +96,9 @@ def test_skill_defaults_to_system_python_without_global_package_mutation() -> No
     for phrase in (
         "默认使用系统 Python",
         "system-source",
-        "用户明确要求隔离",
+        "依赖冲突或需私有环境",
+        "runtime.requirements",
+        "无需为建环境单独确认",
         "不覆盖系统 Python",
         "不依赖开发目录",
         "不增加确认门",

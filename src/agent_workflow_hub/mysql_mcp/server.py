@@ -836,7 +836,7 @@ def run_stdio_server(server: FastMCP) -> None:
 
 
 def run_mysql_mcp(ini_path: Path) -> None:
-    """Run the independent MySQL MCP from a user-managed absolute INI file."""
+    """Run the independent MySQL MCP from a configured absolute INI file."""
 
     if not isinstance(ini_path, Path) or not ini_path.is_absolute():
         raise MySqlMcpRuntimeError("invalid_config_path")

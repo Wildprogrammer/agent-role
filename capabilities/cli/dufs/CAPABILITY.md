@@ -36,7 +36,6 @@ network:
   required_for_core_use: true
 data_access: ["access paths explicitly supplied through Dufs arguments or configuration", "serve data through the network listeners configured by the user"]
 installation:
-  policy: "agent-managed"
   scope: "workspace-shared"
   methods: ["existing", "official-artifact"]
 ---
@@ -64,7 +63,7 @@ Codex、OpenClaw、Claude Code、Hermes 和 OpenCode 的登记状态均为 `unve
 
 ## 各系统安装
 
-安装策略为 `agent-managed`、`workspace-shared`。安装前报告唯一官方资产、大小、目标、回滚路径及双摘要，并取得中风险确认。安装器验证下载大小和归档摘要，只提取清单指定的一个可执行文件，验证其摘要与版本后原子写入固定运行时目录。不使用系统包管理器、Docker、Cargo、Git clone、提权安装或浮动版本。
+可在 `workspace-shared` 新目录自主准备。安装前报告唯一官方资产、大小、目标、回滚路径及双摘要，新建工作区安装无需确认。安装器验证下载大小和归档摘要，只提取清单指定的一个可执行文件，验证其摘要与版本后原子写入固定运行时目录。不使用系统包管理器、Docker、Cargo、Git clone、提权安装或浮动版本。
 
 ## 调用示例和成功判据
 
